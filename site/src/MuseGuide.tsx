@@ -5,47 +5,44 @@ import { MUSE_SETUP_PROMPT } from './museSetup'
 import { CopyPromptButton } from './mcpSetup'
 import logoImage from '../../src/renderer/assets/miomail-logo.png'
 
-const APT_DEPS = `sudo apt-get update
-sudo apt-get install -y libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libdbus-1-3`
+// ここの手順とスクリプトは、museSetup.tsx のプロンプトと同じ内容にしておくこと。
+const INSTALL_APPIMAGE = `wget -O /tmp/MioMail.AppImage https://github.com/firemio/miomail/releases/latest/download/MioMail-x86_64.AppImage
+chmod +x /tmp/MioMail.AppImage
+cd "$HOME" && rm -rf squashfs-root miomail-appimage && /tmp/MioMail.AppImage --appimage-extract >/dev/null && mv squashfs-root miomail-appimage`
 
-const INSTALL_DEB = `wget -O /tmp/MioMail-amd64.deb https://github.com/firemio/miomail/releases/latest/download/MioMail-amd64.deb
-rm -rf "$HOME/miomail-app"
-dpkg -x /tmp/MioMail-amd64.deb "$HOME/miomail-app"`
+const COPY_EGL = `sudo apt-get update
+sudo apt-get install -y libegl1
+cp -L /usr/lib/x86_64-linux-gnu/libEGL.so.1 "$HOME/miomail-appimage/usr/lib/libEGL.so.1"`
 
-const SERVE_CMD = `~/miomail-app/usr/bin/miomail --serve --single-file --no-token`
+const SERVE_CMD = `~/miomail-appimage/AppRun --serve --single-file --no-token`
 
 const START_SCRIPT = `#!/bin/sh
-set -e
-APP="$HOME/miomail-app/usr/bin/miomail"
+# 動いていれば何もしない。止まっていれば起動する。同時に何回呼ばれても、起動は1回。
+APP="$HOME/miomail-appimage/AppRun"
+exec 9>"$HOME/.miomail-start.lock"
+if command -v flock >/dev/null 2>&1; then
+  flock -n 9 || exit 0
+fi
+if curl --noproxy '*' -sf -o /dev/null http://127.0.0.1:7272/; then
+  echo "MioMail は http://127.0.0.1:7272/ で動いています"
+  exit 0
+fi
 if [ ! -x "$APP" ]; then
-  echo "MioMail がありません。~/miomail-recover.sh を実行してください。" >&2
+  echo "MioMail がありません。手順1(入れる)をやり直してください。" >&2
   exit 1
 fi
-pkill -f 'miomail --serve' 2>/dev/null || true
-nohup "$APP" --serve --port 7272 --single-file --no-token >>"$HOME/miomail-serve.log" 2>&1 &
+nohup "$APP" --serve --port 7272 --single-file --no-token >>"$HOME/miomail-serve.log" 2>&1 9>&- &
 sleep 3
-if curl -sf -o /dev/null http://127.0.0.1:7272/; then
+if curl --noproxy '*' -sf -o /dev/null http://127.0.0.1:7272/; then
   echo "MioMail は http://127.0.0.1:7272/ で動いています"
 else
   echo "起動できませんでした。$HOME/miomail-serve.log を見てください。" >&2
   exit 1
 fi`
 
-const RECOVER_SCRIPT = `#!/bin/sh
-set -e
-while sudo fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1; do sleep 5; done
-sudo apt-get update
-sudo apt-get install -y libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libdbus-1-3
-if [ ! -x "$HOME/miomail-app/usr/bin/miomail" ]; then
-  wget -qO /tmp/MioMail-amd64.deb https://github.com/firemio/miomail/releases/latest/download/MioMail-amd64.deb
-  rm -rf "$HOME/miomail-app"
-  dpkg -x /tmp/MioMail-amd64.deb "$HOME/miomail-app"
-fi
-sh "$HOME/miomail-start.sh"`
+const MCP_TOOLS = `echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ~/miomail-appimage/usr/bin/miomail-mcp`
 
-const MCP_TOOLS = `echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ~/miomail-app/usr/bin/miomail-mcp`
-
-const MCP_ACCOUNTS = `echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_accounts","arguments":{}}}' | ~/miomail-app/usr/bin/miomail-mcp`
+const MCP_ACCOUNTS = `echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_accounts","arguments":{}}}' | ~/miomail-appimage/usr/bin/miomail-mcp`
 
 const DIFFERENCES: [string, string][] = [
   ['メールの送受信(IMAP / SMTP)', '使える'],
@@ -55,7 +52,7 @@ const DIFFERENCES: [string, string][] = [
   ['ウィンドウの最小化・最大化・閉じる', 'ボタンを出さない。窓枠はブラウザが持っているため'],
   ['パスワードの保存', 'GNOMEキーリングがあればそこへ。無ければ暗号化したファイルへ退避する(仮想マシンが入れ替わっても残る)'],
   ['テーマ・相棒の選択・書きかけのメール', '残る。MioMail のデータベースへ保存し、スペースを開くたびに取り直す(v2.1.27 から。v2.1.26 までは、開き直すと元に戻る)'],
-  ['自動更新', 'AppImage版のみ。debは新しいdebを入れ直す。スペースからは更新できない'],
+  ['自動更新', 'AppImage版をそのまま実行したときのみ。展開して使うMuseの入れ方と deb は、新しい版を入れ直す。スペースからは更新できない'],
   ['セマンティック検索(意味での検索)', '使えない。Windows ML が前提のため。言葉での検索はそのまま使える'],
   ['New Outlook からの取り込み', '使えない。取り出しスクリプトが Windows の COM を使うため'],
 ]
@@ -114,7 +111,7 @@ export function MuseGuide() {
         <p>
           <strong>下の文章をコピーして、Museとの会話にそのまま貼り付けるだけ</strong>です。
           Museが仮想マシンの中で、インストール → 起動 → スマホから触れるスペースを作る →
-          MCPサーバーの登録 → 復旧スクリプトの用意、まで進めてくれます。
+          MCPサーバーの登録、まで進めてくれます。
           メールアカウントのパスワードは<strong>あなた自身がMioMailの画面に入力します</strong>
           (プロンプトにもそう書いてあります)。
         </p>
@@ -129,7 +126,18 @@ export function MuseGuide() {
             MioMailの画面がそのまま出ます。これがあなたの普段の入り口です。
           </li>
           <li>アカウントが未設定なら、最初に設定画面が出ます。パスワードはあなたが入力してください。</li>
+          <li>
+            <strong>MioMailが止まっていても、スペースを開けば起動します。</strong>
+            Museの仮想マシンは不規則に入れ替わり、そのたびにMioMailが止まります。
+            スペースを開くと、Museが書いた中継がMioMailを起動し直し、十数秒で使えるようになります。
+            Museに頼む必要も、定期的に見回らせる必要もありません(2026-11-29 に実機のPCで確かめました。スマホでは未確認です)。
+          </li>
         </ul>
+        <p>
+          このプロンプトは 2026-11-29 に入れ方を変えました(deb版と30分ごとの見回り → AppImage版を展開して、開いたときに起動)。
+          前のプロンプトで入れてあって、入れ替わりのたびに待たされる場合は、いまのプロンプトをMuseに渡して
+          「この内容に入れ直して。30分ごとの定期タスクは止めて」と頼んでください。
+        </p>
 
         <h2>スペースに本物のMioMailが入ります</h2>
         <p>
@@ -153,15 +161,18 @@ export function MuseGuide() {
         <h2><Terminal size={20} /> 手動で入れる</h2>
         <ol className="site-docs-steps">
           <li>
-            必要なライブラリを入れます。
-            <pre className="site-docs-code">{APT_DEPS}</pre>
+            最新版の AppImage を<strong>ホームの中へ展開します</strong>(URLは常に最新版を指します)。
+            <pre className="site-docs-code">{INSTALL_APPIMAGE}</pre>
+            AppImage版は WebKit と GTK を中に持っているので、展開すればライブラリごとホームに入ります。
+            Museの仮想マシンは入れ替えのたびに <code>/usr</code> が初期化されますが、ホームの中は消えません。
+            deb版は使いません。deb版の本体は apt で入れるライブラリを必要とし、
+            入れ替わった直後はそれが消えているので起動できないためです。
           </li>
           <li>
-            最新版の deb を<strong>ホームの中へ展開します</strong>(URLは常に最新版を指します)。
-            <pre className="site-docs-code">{INSTALL_DEB}</pre>
-            <code>sudo apt-get install ./MioMail-amd64.deb</code> は使いません。
-            Museの仮想マシンは入れ替えのたびに <code>/usr</code> が初期化されるので、
-            ホームの中に置けば消えません。
+            展開先に入っていないライブラリが1つだけあります(<code>libEGL.so.1</code>)。写しを展開先に置きます。
+            <pre className="site-docs-code">{COPY_EGL}</pre>
+            システム側の <code>libEGL.so.1</code> は入れ替わりで消え、戻るまで1〜2分かかります。
+            写しがあれば、その間でも起動できます(2026-11-29 に実機で確かめました)。
           </li>
           <li>
             ブラウザから開ける状態で起動します。
@@ -180,31 +191,36 @@ export function MuseGuide() {
           これは <strong>127.0.0.1 で待ち受けているときだけ</strong>指定できます。
         </p>
         <p>
-          入れ替わったあとも一発で戻せるよう、次を
-          <code>~/miomail-start.sh</code> として保存しておいてください。
+          起動は、次を <code>~/miomail-start.sh</code> として保存しておくと楽です。
+          <strong>動いていれば何もせず、止まっていれば起動します。</strong>
+          同時に何回呼ばれても、起動は1回です。スペースの中継からも、これを呼びます。
         </p>
         <pre className="site-docs-code">{START_SCRIPT}</pre>
         <p>
-          deb は apt の管理下に入るので導入も削除も簡単ですが、更新は新しい deb を入れ直す形になります。
-          <strong>自動更新を使いたいなら <a href={LINUX_APPIMAGE_URL}>AppImage版</a></strong> を選んでください
-          (<code>chmod +x</code> して実行。Ubuntuでは <code>libfuse2</code> が必要です)。
-          deb の直リンクは <a href={LINUX_DEB_URL}>こちら</a>。どちらも x86_64 用です。
+          この入れ方では自動更新は働きません。新しい版にするときは、MioMailを止めて
+          (<code>pkill -f -- '--serve --port 7272'</code>)、同じ手順で展開し直してください。
+          ふつうのLinuxのPCで使うなら、<a href={LINUX_APPIMAGE_URL}>AppImage版</a>をそのまま実行するか
+          (<code>chmod +x</code> して実行。Ubuntuでは <code>libfuse2</code> が必要です。自動更新が使えます)、
+          <a href={LINUX_DEB_URL}>deb版</a>を入れてください。どちらも x86_64 用です。
         </p>
 
         <h2>仮想マシンが入れ替わったとき</h2>
         <p>
-          Muse の仮想マシンは、1〜2時間おきに入れ替わって<strong>システム領域が初期化される</strong>ことがあります。
+          Muse の仮想マシンは、不規則に入れ替わって<strong>システム領域が初期化されます</strong>
+          (2026-11-28 は10回ほどありました)。
           <strong>ホームの中(メール・パスワード・設定・MioMail本体)は消えません</strong>。
           消えるのは <code>/usr</code> のライブラリと、動いていたプロセスです。
-          ライブラリは apt で名前を指定して入れてあるので自動で戻り、あとは起動し直すだけです。
-          次を <code>~/miomail-recover.sh</code> として置いておいてください。
-          スペースに「MioMail のサーバーに繋がりません」と出たら、たいていこれで直ります。アカウントもメールも消えていません。動き出せば、スペースは開いたままで元に戻ります。スペースを作り直す必要はありません。
         </p>
-        <pre className="site-docs-code">{RECOVER_SCRIPT}</pre>
+        <p>
+          <strong>何もしなくて構いません。</strong>スペースを開くと、中継が
+          <code>~/miomail-start.sh</code> を走らせてMioMailを起動し直します。
+          はじめは「MioMail のサーバーに繋がりません」と出ますが、十数秒で自動的に元へ戻ります。
+          アカウントもメールも消えていません。スペースを作り直す必要もありません。
+        </p>
 
         <h2>Museにもメールを扱わせる(MCP)</h2>
         <p>
-          MioMailのMCPサーバーも一緒に入ります。実行ファイルは <code>~/miomail-app/usr/bin/miomail-mcp</code> で、
+          MioMailのMCPサーバーも一緒に入ります。実行ファイルは <code>~/miomail-appimage/usr/bin/miomail-mcp</code> で、
           <strong>標準入力に1行のJSON-RPC 2.0を渡すと標準出力に1行返す</strong>だけの作りです。
           初期化のやりとりは要らないので、シェルからそのまま呼べます。
         </p>
@@ -266,10 +282,9 @@ export function MuseGuide() {
         <h3>スペースに「MioMail のサーバーに繋がりません」と出る</h3>
         <p>
           たいてい仮想マシンが入れ替わって MioMail が止まっています。
-          アカウントもメールも消えていません。MioMail が動き出すと、スペースは10秒ほどで自動的に元へ戻ります。
+          アカウントもメールも消えていません。スペースを開いたままで待つと、中継がMioMailを起動し直し、十数秒で自動的に元へ戻ります。
           v2.1.26 までの画面では、この案内の代わりに「アカウントを追加してください」と出ます(アカウントが消えたように見えますが、消えていません)。
-          <code>sh ~/miomail-start.sh</code> を実行し直してください。
-          本体ごと消えていた場合は <code>sh ~/miomail-recover.sh</code> です。
+          1分たっても戻らないときは、Museに「<code>sh ~/miomail-start.sh</code> を実行して」と頼んでください。
           それでも出ないときは <code>~/miomail-serve.log</code> を見てください。
           ポートが使われている場合は <code>--port</code> で別の番号にしてください。
         </p>
@@ -301,8 +316,8 @@ export function MuseGuide() {
         </div>
 
         <div className="site-docs-cta">
-          <a className="site-button site-button--primary" href={LINUX_DEB_URL}>
-            <Download size={18} /> Linux版(.deb)をダウンロード
+          <a className="site-button site-button--primary" href={LINUX_APPIMAGE_URL}>
+            <Download size={18} /> Linux版(AppImage)をダウンロード
           </a>
           <a className="site-text-link" href="./"><ArrowLeft size={15} /> トップへ戻る</a>
         </div>

@@ -11,7 +11,7 @@
 //     スクリーンショットしか返らず、指で触れない(利用者に却下済み)。
 //   - 自作のWebメール画面を作らせてはいけない。相棒キャラクターもテーマも
 //     再現できず、別物になる(これも却下済み)。
-//   - 仮想マシンは1〜2時間おきに入れ替わり、システム領域が初期化される。
+//   - 仮想マシンは不規則に入れ替わり(2026-11-28 は10回ほど)、システム領域が初期化される。
 //     だから /usr/bin へは入れず、ホームの中へ展開させる。ホームは残る。
 //   - スマホは PC と別の環境(2026-11-28)。親ページに nonce が無く、blob: の URL を入れた
 //     枠が開かず、2.3MB を1回の応答で運ぶと届かない。PC で動いたことは証拠にならない。
@@ -40,6 +40,21 @@
 //        消えていません」と出し、10秒おきに試して、繋がれば自動で戻る。
 //     どちらも、スペースと同じ形(置いた写し・中継・自分のオリジンが無い枠)を手元に
 //     作って確かめた。Muse の実機では、リリース後に確かめる。
+//   - 2026-11-29 に、入れ方と戻し方を作り替えた(deb + apt + 30分ごとの見回り →
+//     AppImage を展開 + 開いたら起動)。きっかけと、実機で確かめたこと:
+//     (1) 入れ替わった直後は、apt のライブラリ(libwebkit2gtk)が消えていて deb 版は
+//        起動できない。画面の案内どおり start.sh を頼んだ利用者が、実際に失敗した。
+//     (2) 見回りは戻るまで最長30分かかり、1回ごとに利用者の利用枠を使う。利用者の考えは
+//        「落ちていなければすぐ表示、落ちていれば起動して表示。それがシンプル」。
+//     (3) AppImage を展開すれば WebKit/GTK ごとホームに入る。外から読むライブラリは23個で、
+//        土台のイメージに無いのは libEGL.so.1 だけ(ctime で判別)。土台に無いファイルを
+//        隠した名前空間では libEGL.so.1 が無くて起動に失敗し、写しを展開先に置いたら
+//        起動した(miomail-mcp も通った)。
+//     (4) 中継が繋がらないときに start.sh を後ろで走らせる形にして、止めた状態と、実際の
+//        入れ替わりのあと(24分後。システム側のライブラリは戻っていた)に、PC の Chrome で
+//        開いて十数秒で戻るのを見た。起動は1回だけ(flock)。スマホでは確かめていない。
+//     利用者の環境では、中継が呼ぶのは ~/miomail-fast-start.sh(中身は start.sh へ回すだけ)。
+//     経緯は docs/LINUX.md の「2026-11-28 夜」「2026-11-29」。
 export const MUSE_SETUP_PROMPT = `MioMail をこの仮想マシン(Ubuntu)に入れて、私がスマホから使える状態にしてください。
 
 【MioMail とは】
@@ -52,12 +67,13 @@ IMAP/SMTP のメールクライアントです。アプリ本体と、AIエー�
 ・見た目を似せた自作のWebメール画面。キャラクターもMODもテーマも再現できず、私は「MioMail らしくない」と却下します。画面を作らないでください。\`miomail --serve\` が本体の画面をそのまま出します。
 ・画面を撮ってタップを送り返す「リモコン方式」。遅くて使い物になりません。Xvfb も VNC も要りません。
 ・MioMail を /usr/bin へ入れること。この仮想マシンでは入れ替えのたびに消えます。
+・定期タスクで MioMail を見回ること。1回走るたびに私の利用枠を使います。止まっていたら、私がスペースを開いたときに起動すれば足ります(手順3と6)。
 
 【できあがりの姿】
 1. MioMail がホームの中に入っていて、私のメールアカウントが設定されている
 2. Muse のスペースを開くと MioMail の画面がそのまま出て、スマホから読んで、書いて、送れる
 3. あなたが miomail-mcp 経由で私のメールを扱える
-4. 仮想マシンが入れ替わっても、コマンド1つで元に戻せる
+4. 仮想マシンが入れ替わって MioMail が止まっていても、私がスペースを開くだけで元に戻る
 
 【途中で私に2回、許可を聞かれます】
 ・このプロンプトをファイルで渡した場合、「プログラムをダウンロードして実行する手順」としてあなたのセキュリティ検査に引っかかります。私が出所を言って許可するまで、あなたは着手できません。黙って止まらずに、すぐ私に聞いてください。
@@ -65,42 +81,58 @@ IMAP/SMTP のメールクライアントです。アプリ本体と、AIエー�
 どちらも押すのは私です。私の返事を待たずに別の方法へ回り道しないでください。
 
 【1. 入れる — ホームの中へ展開してください】
-起動直後はプラットフォーム側のパッケージ復旧が apt のロックを掴んでいることがあります。待ってから実行してください。
+AppImage 版を使います。WebKit と GTK を中に持っているので、展開すればライブラリごとホームに入り、仮想マシンが入れ替わっても残ります。
+
+wget -O /tmp/MioMail.AppImage https://github.com/firemio/miomail/releases/latest/download/MioMail-x86_64.AppImage
+chmod +x /tmp/MioMail.AppImage
+cd "$HOME" && rm -rf squashfs-root miomail-appimage && /tmp/MioMail.AppImage --appimage-extract >/dev/null && mv squashfs-root miomail-appimage
+
+AppImage はそのまま実行せず、\`--appimage-extract\` で展開して使ってください。.deb 版は使わないでください。.deb 版の本体は apt で入れるライブラリ(libwebkit2gtk など)を必要とし、入れ替わった直後はそれが消えているので起動できません。
+展開すると、こう並びます。この並びを崩さないでください(本体が同じ場所からの相対でライブラリとMODを探します)。
+  起動に使うもの : ~/miomail-appimage/AppRun
+  本体           : ~/miomail-appimage/usr/bin/miomail
+  MCPサーバー     : ~/miomail-appimage/usr/bin/miomail-mcp
+  同梱MOD        : ~/miomail-appimage/usr/lib/MioMail/mods
+
+展開先に入っていないライブラリが1つだけあります(libEGL.so.1)。土台のイメージにも入っていないので、写しを展開先に置いてください。
 
 sudo apt-get update
-sudo apt-get install -y libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libdbus-1-3
-wget -O /tmp/MioMail-amd64.deb https://github.com/firemio/miomail/releases/latest/download/MioMail-amd64.deb
-rm -rf "$HOME/miomail-app"
-dpkg -x /tmp/MioMail-amd64.deb "$HOME/miomail-app"
+sudo apt-get install -y libegl1
+cp -L /usr/lib/x86_64-linux-gnu/libEGL.so.1 "$HOME/miomail-appimage/usr/lib/libEGL.so.1"
 
-\`sudo apt-get install ./MioMail-amd64.deb\` はしないでください。この仮想マシンは入れ替えでシステム領域が初期化され、ローカルファイルから入れたものは復旧されません。ホームの中に置けば残ります。
-展開すると、こう並びます。この並びを崩さないでください(本体が同じ場所からの相対でMODを探します)。
-  本体       : ~/miomail-app/usr/bin/miomail
-  MCPサーバー : ~/miomail-app/usr/bin/miomail-mcp
-  同梱MOD    : ~/miomail-app/usr/lib/MioMail/mods
-
-ライブラリ3つは apt で名前を指定して入れるので、入れ替え後に自動で戻ります。
+起動直後はプラットフォーム側のパッケージ復旧が apt のロックを掴んでいることがあります。待ってから実行してください。
+写しを置くのは、入れ替わった直後のためです。システム側の libEGL.so.1 は入れ替わりで消え、プラットフォームが戻すまで1〜2分かかります。写しがあれば、その間でも起動できます(2026-11-29 に実機で、土台のイメージに無いファイルを隠した状態を作って確かめました。足りなかったのはこの1つだけで、写しを置いたら本体も miomail-mcp も動きました)。
 
 【2. 動かす】
 次の内容を ~/miomail-start.sh として保存し、実行してください。
 
 #!/bin/sh
-set -e
-APP="$HOME/miomail-app/usr/bin/miomail"
+# 動いていれば何もしない。止まっていれば起動する。同時に何回呼ばれても、起動は1回。
+APP="$HOME/miomail-appimage/AppRun"
+exec 9>"$HOME/.miomail-start.lock"
+if command -v flock >/dev/null 2>&1; then
+  flock -n 9 || exit 0
+fi
+if curl --noproxy '*' -sf -o /dev/null http://127.0.0.1:7272/; then
+  echo "MioMail は http://127.0.0.1:7272/ で動いています"
+  exit 0
+fi
 if [ ! -x "$APP" ]; then
-  echo "MioMail がありません。~/miomail-recover.sh を実行してください。" >&2
+  echo "MioMail がありません。手順1(入れる)をやり直してください。" >&2
   exit 1
 fi
-pkill -f 'miomail --serve' 2>/dev/null || true
-nohup "$APP" --serve --port 7272 --single-file --no-token >>"$HOME/miomail-serve.log" 2>&1 &
+nohup "$APP" --serve --port 7272 --single-file --no-token >>"$HOME/miomail-serve.log" 2>&1 9>&- &
 sleep 3
-if curl -sf -o /dev/null http://127.0.0.1:7272/; then
+if curl --noproxy '*' -sf -o /dev/null http://127.0.0.1:7272/; then
   echo "MioMail は http://127.0.0.1:7272/ で動いています"
 else
   echo "起動できませんでした。$HOME/miomail-serve.log を見てください。" >&2
   exit 1
 fi
 
+・このスクリプトは、スペースの後ろ側(中継)からも呼ばれます(手順3)。だから「動いていれば何もしない」作りです。起動し直したいときは、先に \`pkill -f -- '--serve --port 7272'\` で止めてから実行してください。
+・同時に何本呼ばれても、起動は1回です(flock)。ロックのファイルは \`mkdir\` で作る方式にしないでください。仮想マシンが入れ替わったあとに古いロックが残ります。起動した MioMail にロックを引き継がせない(\`9>&-\`)のは、引き継ぐと MioMail が動いている間ずっとロックが残るためです。
+・\`--noproxy '*'\` は外さないでください。スペースの後ろ側から呼ばれたときは NO_PROXY が無く、127.0.0.1 宛ての確認がプロキシへ回ります。
 ・127.0.0.1 だけで待ち受けます。仮想マシンの外からは見えません。
 ・\`--serve\` はウィンドウを開きません。画面の無い仮想マシンでそのまま動くので、Xvfb も WEBKIT_DISABLE_DMABUF_RENDERER も要りません。
 ・\`--single-file\` は、外部ファイルを一切参照しない1枚の HTML を返させる指定です。スペースの枠に入れるのに必要です。
@@ -136,7 +168,7 @@ nonce は32桁の16進ひとつで、meta の CSP と script タグの中に計5
 MioMail を入れる iframe に \`sandbox\` 属性を付けないでください。プラットフォーム側の枠の設定も変えないでください。\`allow-same-origin\` は要りません。親から \`frame.contentDocument\` に触れない枠でも、この方法なら MioMail 自身の起動役が正規のスクリプトとして動きます。muse.ai の実機で、allow-same-origin 無しの枠のまま実測済みです(画面が描画され、中継も通りました)。
 それでも起動しないときは、枠の中に日本語で理由といまの手順が出ます。枠の中が真っ白なら、入れた HTML が空か、途中で切れています(つないだ結果のバイト数を確かめてください)。**\`load\` を起動の証拠にしないでください。** iframe の \`load\` は 404 のページでも発火し、スマホでは来ないこともあります。起動したかどうかは、MioMail からの hello が届いたかどうかだけで判断してください。
 **画面は MioMail に1回も聞かないうちに描いてください**。中継(invoke)も生存確認も、画面が出た後で構いません。MioMail が止まっていても、開いて数秒で画面が出るのが正しい作りです。
-**VM へ聞くところには、どこでも必ず時間切れ(10秒)を付けてください。** この環境はループバック宛ての通信が**エラーも出さないまま固まる**ことがあるので(プロキシの件は後述)、時間切れが無いと表示が「起動中」のまま永久に止まります。時間切れになったら、止まった場所と \`~/miomail-start.sh\` を実行し直す案内を日本語で出してください。黙って待ち続ける作りにしないでください。私からは、固まっているのか時間がかかっているのかが見分けられません。
+**VM へ聞くところには、どこでも必ず時間切れ(10秒)を付けてください。** この環境はループバック宛ての通信が**エラーも出さないまま固まる**ことがあるので(プロキシの件は後述)、時間切れが無いと表示が「起動中」のまま永久に止まります。時間切れになったら、止まった場所を日本語で出してください。黙って待ち続ける作りにしないでください。私からは、固まっているのか時間がかかっているのかが見分けられません。
 
 **画面からサーバーへの問い合わせ**: スペースの画面は利用者のブラウザーの中で動くので、この仮想マシンの 127.0.0.1 には届きません。実測でも http://127.0.0.1:7272/ と http://localhost:7272/ の両方が TypeError: Failed to fetch で落ちます。仮想マシンに届くのはスペースの**サーバーアクション**だけです。
 
@@ -159,8 +191,10 @@ MioMail を入れる iframe に \`sandbox\` 属性を付けないでください
 
 ブラウザーから直に POST しても届きません。必ずサーバーアクション越しにしてください。
 ・応答が JSON として読めたら、HTTP の状態コードにかかわらず reply として返してください。error にするのは、繋がらない・時間切れ・JSON でない、のどれかのときだけです。
-・cmd は同時に何本も届きます。id で対応付けて、並べて中継してください。1本ずつ順番に待たせないでください。
-・**中継が失敗したら、その理由を親側の画面にも残してください。** cmd の名前、エラーの文面そのまま、時間切れかどうか、かかった秒数。hello が届いて起動中の表示を消した後でも、です。枠へ返す error には、原因が分かる文面をそのまま入れてください(例: 「接続エラー: connect ECONNREFUSED 127.0.0.1:7272」「時間切れ(10秒)」)。MioMail は、アカウントを読み込めなかったときに「MioMail のサーバーに繋がりません」と出し、あなたが返した error の文面をその下にそのまま表示します(v2.1.27 から)。「失敗しました」とだけ返すと、私には、止まっているのか時間切れなのかが分かりません。
+・**MioMail が止まっていたら、中継が起動してください。** POST が繋がらなかったとき(接続拒否・時間切れ)は、サーバーアクションから \`sh ~/miomail-start.sh\` を後ろで起動し、終わるのを待たずに、すぐ error を返してください。Node なら child_process の spawn に \`{ detached: true, stdio: "ignore" }\` を渡して unref します。error の文面は「MioMail を起動し直しています。少し待つと自動でつながります。」で始め、そのあとに原因を続けてください。画面の側が10秒おきに自分で試し直すので、スペースのコードで待ったり再試行したりしないでください。MioMail から応答が返ったとき(エラーの応答でも)は、起動しないでください。
+  仮想マシンは不規則に入れ替わり、そのたびに MioMail のプロセスが消えます。この作りなら、私がスペースを開くだけで、十数秒後には使えます(2026-11-29 に、実際の入れ替わりのあとで確かめました。PC の Chrome です)。
+・cmd は同時に何本も届きます。id で対応付けて、並べて中継してください。1本ずつ順番に待たせないでください。繋がらないときは、起動の頼みも同時に何本も出ますが、起動が1回で済むのは ~/miomail-start.sh の側の仕事です(手順2)。
+・**中継が失敗したら、その理由を親側の画面にも残してください。** cmd の名前、エラーの文面そのまま、時間切れかどうか、かかった秒数。hello が届いて起動中の表示を消した後でも、です。枠へ返す error には、原因が分かる文面をそのまま入れてください(例: 「MioMail を起動し直しています。少し待つと自動でつながります。(接続エラー: connect ECONNREFUSED 127.0.0.1:7272)」「…(時間切れ: 10秒)」)。MioMail は、アカウントを読み込めなかったときに「MioMail のサーバーに繋がりません」と出し、あなたが返した error の文面をその下にそのまま表示します(v2.1.27 から)。「失敗しました」とだけ返すと、私には、止まっているのか時間切れなのかが分かりません。
 
 **相手の確かめ方は \`event.source\` だけにしてください。origin で照合しないでください。** スペースの文書は sandbox に \`allow-same-origin\` が無いので、本当の origin は \`"null"\` です。ところが \`window.location.origin\` は blob: の URL から計算されて \`"https://muse.ai"\` を返します。MioMail の枠から届く message の \`event.origin\` は \`"null"\` なので、\`window.location.origin\` と突き合わせると**hello が全部捨てられます**(2026-11-27 に実機で実際に起きました。MioMail は起動しているのに中継が始まらず、「アカウントを追加してください」のままになります)。\`event.source === iframe.contentWindow\` で確かめ、返信の targetOrigin は \`"*"\` にしてください。
 **土台の HTML にスクリプトを書かないでください。** 実機では、プラットフォームが nonce を付けるのは自分で差し込むスクリプト(バンドル)だけで、あなたが土台 HTML に書いた \`<script>\` には nonce が付かず、**1行も実行されません**。「起動中」の表示をインラインスクリプトで更新・消去する作りにすると、表示が「経過0秒」のまま永久に残り、起動済みの MioMail の上に被さります(これも同じ日に実機で起きました)。表示の更新も消去も、すべてバンドルの中のコードでやってください。hello が来たら、起動中の表示はバンドルが直接消してください。
@@ -176,54 +210,33 @@ MioMail を入れる iframe に \`sandbox\` 属性を付けないでください
 画面は挨拶の返事が2.5秒来なければ、自分で fetch に切り替えます。中継の要らない置き方ができるなら、それでも動きます。
 **枠の幅**: iframe は余白も枠も付けず、全画面に広げてください。端末の画面幅をそのまま渡すことが大事です。固定幅を決めたり、transform: scale やズーム指定で縮めたりすると、スマホでもデスクトップと同じ3ペイン表示になってしまいます。MioMail は枠の幅が899px以下のとき1カラム(スマホ表示)に切り替わります。
 
-スペースに「MioMail のサーバーに繋がりません」と出たら、たいてい仮想マシンが入れ替わって MioMail が止まっています。アカウントもメールも消えていません。~/miomail-start.sh を実行し直してください。動き出せば、スペースは開いたままで自動的に元へ戻ります(v2.1.26 までの画面では、代わりに「アカウントを追加してください」と出ます)。
+スペースに「MioMail のサーバーに繋がりません」と出たら、たいてい仮想マシンが入れ替わって MioMail が止まっています。アカウントもメールも消えていません。中継が ~/miomail-start.sh を走らせるので、スペースは開いたままで、十数秒で自動的に元へ戻ります(v2.1.26 までの画面では、代わりに「アカウントを追加してください」と出ます)。1分たっても戻らないときは、私があなたに「sh ~/miomail-start.sh を実行して」と頼みます(画面にもそう出ます)。実行して、出た文面と ~/miomail-serve.log の最後の数行を私に見せてください。
 
 【4. アカウント設定は私がやります】
 スペースが開いたら、そこで止めて私に知らせてください。アカウントが未設定なら設定画面が最初に出ます。メールアドレス・サーバー名・パスワードは私が自分で入力します。あなたは入力しないでください。チャットでパスワードを聞かないでください。
 私が「終わった」と言ったら、次で確認してください。アカウントが1件返れば成功です。
 
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_accounts","arguments":{}}}' | ~/miomail-app/usr/bin/miomail-mcp
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_accounts","arguments":{}}}' | ~/miomail-appimage/usr/bin/miomail-mcp
 
 【5. miomail-mcp をあなたの MCP サーバーとして登録してください】
-~/miomail-app/usr/bin/miomail-mcp は、標準入力に1行の JSON-RPC 2.0 を渡すと標準出力に1行返すコマンドです(MCP / protocolVersion 2024-11-05)。初期化のやり取りは要りません。
+~/miomail-appimage/usr/bin/miomail-mcp は、標準入力に1行の JSON-RPC 2.0 を渡すと標準出力に1行返すコマンドです(MCP / protocolVersion 2024-11-05)。初期化のやり取りは要りません。MioMail 本体(7272)が止まっていても動きます。
 使えるツールは次で取れます。
 
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ~/miomail-app/usr/bin/miomail-mcp
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ~/miomail-appimage/usr/bin/miomail-mcp
 
 sync / list_accounts / list_folders / list_messages / get_message / search_messages / send_mail / mark_read / delete_message が使えます。
 semantic_search(意味での検索)は Windows 版のみの機能です。Linux では search_messages を使ってください。
 
-【6. 入れ替わったときの戻し方】
-この仮想マシンは再起動や入れ替えでシステム領域が初期化されます。ホーム配下(メールDB・パスワード・設定)は消えません。
-次の内容を ~/miomail-recover.sh として保存してください。入れ替わったあとはこれだけで元に戻ります。
-
-#!/bin/sh
-set -e
-while sudo fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1; do sleep 5; done
-sudo apt-get update
-sudo apt-get install -y libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libdbus-1-3
-if [ ! -x "$HOME/miomail-app/usr/bin/miomail" ]; then
-  wget -qO /tmp/MioMail-amd64.deb https://github.com/firemio/miomail/releases/latest/download/MioMail-amd64.deb
-  rm -rf "$HOME/miomail-app"
-  dpkg -x /tmp/MioMail-amd64.deb "$HOME/miomail-app"
-fi
-sh "$HOME/miomail-start.sh"
-
-ふつうは本体が残っているので、ライブラリを戻して起動し直すだけで済みます。スペースは作り直さなくて構いません。
-
-【7. 止まっても自分で戻るようにしてください】
-仮想マシンは1〜2時間おきに入れ替わり、そのたびに MioMail のプロセスが消えます。私が気づいてあなたに頼むのでは遅すぎます。
-30分ごとなどの定期タスクで、次を実行するようにしてください。
-
-curl -sf -o /dev/null http://127.0.0.1:7272/ || sh "$HOME/miomail-recover.sh"
-
-動いているときは何もしません。止まっていたときだけ戻します。
+【6. 入れ替わったとき — 何もしなくて構いません】
+この仮想マシンは不規則に入れ替わります(2026-11-28 は10回ほどでした)。そのたびにシステム領域が初期化され、動いていた MioMail も止まります。ホーム配下(MioMail 本体・メールDB・パスワード・設定)は消えません。
+次に私がスペースを開いたとき、中継が ~/miomail-start.sh を走らせて起動します(手順3)。スペースは作り直さなくて構いません。
+**定期タスクで MioMail を見回らないでください。** 1回走るたびに私の利用枠を使います。開いたときに起動すれば足ります。
 
 【この環境での注意】
 ・メールサーバーへの外向き通信を許可してください。IMAP は 993(TLS必須。非TLSのIMAPは未対応です)、SMTP は 465 または 587 を使います。
 ・パスワードは、メールDBと同じフォルダーに暗号化して保存します(credentials.json と鍵の credentials.key。どちらも 0600)。ホームの中なので、仮想マシンが入れ替わっても残ります。
 ・テーマや相棒の選択、書きかけのメールは、枠の中では localStorage が使えないため、MioMail のデータベースへ保存されます。保存したものは、仮想マシンが入れ替わっても消えません。スペースを開くたびに、MioMail が自分で最新の設定を取り直すので、開き直しても残ります(v2.1.27 から)。スペースに置いた部品に入っているのは切り出した時点の設定ですが、画面を描く前に入れ替わります。MioMail に繋がらないまま開いたときは、切り出した時点の設定で始まり、繋がった時点で入れ替わります(繋がるまでの間は、設定を保存しません)。v2.1.26 までの画面は取り直さないので、開き直すたびに切り出した時点の設定へ戻ります。
-・自動更新はこの入れ方では働きません。新しくするときは ~/miomail-recover.sh の中の \`if [ ! -x ... ]\` を外して実行し、入れ直してください。
+・自動更新はこの入れ方では働きません。新しくするときは、\`pkill -f -- '--serve --port 7272'\` で止め、手順1をやり直し(libEGL.so.1 の写しも置き直す)、~/miomail-start.sh で起動して、スペースの部品も置き直してください(手順3)。
 ・New Outlook からの取り込みは Windows 版のみの機能です。
 
 【進め方】
