@@ -17,7 +17,7 @@ cp -L /usr/lib/x86_64-linux-gnu/libEGL.so.1 "$HOME/miomail-appimage/usr/lib/libE
 const SERVE_CMD = `~/miomail-appimage/AppRun --serve --single-file --no-token`
 
 const START_SCRIPT = `#!/bin/sh
-# 動いていれば何もしない。止まっていれば起動する。同時に何回呼ばれても、起動は1回。
+# 動いていれば何もしない。止まっていれば起動する。同時に呼ばれても、動き続けるのは1つ。
 APP="$HOME/miomail-appimage/AppRun"
 exec 9>"$HOME/.miomail-start.lock"
 if command -v flock >/dev/null 2>&1; then
@@ -193,7 +193,9 @@ export function MuseGuide() {
         <p>
           起動は、次を <code>~/miomail-start.sh</code> として保存しておくと楽です。
           <strong>動いていれば何もせず、止まっていれば起動します。</strong>
-          同時に何回呼ばれても、起動は1回です。スペースの中継からも、これを呼びます。
+          スペースの中継からも、これを呼びます。同時に呼ばれても、動き続けるのは1つです。
+          2つ起動して、後の方がすぐ終わることがあります(2026-11-29 に1件。理由は分かっていません)。
+          害はありません。
         </p>
         <pre className="site-docs-code">{START_SCRIPT}</pre>
         <p>
