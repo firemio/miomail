@@ -2,7 +2,8 @@
 //   - MioMail の HTML を「置いた写し」として持ち、毎回それを枠に入れる(MioMail へは取りに行かない)
 //   - 枠は sandbox="allow-scripts"(allow-same-origin 無し) の srcdoc
 //   - 枠からの cmd を、サーバー側(このプロセス)が MioMail の /__miomail/invoke へ中継する
-// 再現しないもの: 親ページの CSP の引き継ぎ、スペースのトンネル、スマホの環境。
+// 再現しないもの: 親ページの CSP の引き継ぎ、スペースのトンネル、スマホの環境、中継による起動
+// (繋がらないときに返す文面だけ本物の中継と同じにしてある。MioMail は手で起動する)。
 //
 // 使い方:
 //   1. npm run tauri -- build --no-bundle
@@ -37,6 +38,9 @@ addEventListener('message', function (event) {
     theme: document.documentElement.dataset.theme || null,
     lang: document.documentElement.lang || null,
     banner: banner ? banner.innerText.replace(/\\s+/g, ' ').slice(0, 400) : null,
+    bannerPhase: banner ? (banner.dataset.phase || null) : null,
+    bannerProgress: banner && banner.querySelector('[role="progressbar"]') ? Number(banner.querySelector('[role="progressbar"]').getAttribute('aria-valuenow')) : null,
+    bannerButtons: banner ? banner.querySelectorAll('button').length : null,
     companion: companion ? [companion.style.left, companion.style.top, companion.dataset.mascot] : null,
     dialog: dialog ? (dialog.getAttribute('aria-label') || dialog.innerText.slice(0, 60)) : null,
     sidebar: aside ? aside.innerText.replace(/\\s+/g, ' ').slice(0, 200) : null,
@@ -146,7 +150,9 @@ const server = http.createServer(async (request, response) => {
         response.end(text)
       } catch (error) {
         response.writeHead(200, { 'Content-Type': 'application/json' })
-        response.end(JSON.stringify({ relayError: '接続エラー: ' + (error.cause?.code || error.message) + ' 127.0.0.1:' + miomailPort }))
+        // 文面は本物の中継と同じ形(site/src/museSetup.tsx の手順4)。画面はこの出だしを見て
+        // 「起動しています」と出す
+        response.end(JSON.stringify({ relayError: 'MioMail を起動し直しています。少し待つと自動でつながります。(接続エラー: ' + (error.cause?.code || error.message) + ' 127.0.0.1:' + miomailPort + ')' }))
       }
     } else {
       response.writeHead(404); response.end('not found')

@@ -457,10 +457,12 @@ export function Sidebar() {
         })}
 
         {accounts.length === 0 && (
-          // 読み込めていないだけのときに「追加してください」と言わない(消えたように見えるため)
+          // 読み込めていないだけのときに「追加してください」と言わない(消えたように見えるため)。
+          // 繋がらない間は画面が自分で試し続けているので、ここでは「繋がりません」とも言わない
+          // (待った長さに応じた案内は ConnectionBanner が出す)
           <div className="flex h-20 items-center justify-center px-3 text-center text-xs text-sumi-text-muted">
             {connectionError
-              ? (isBridgeRuntime ? t("MioMail のサーバーに繋がりません") : t("アカウントを読み込めませんでした"))
+              ? (isBridgeRuntime ? t("MioMail につなぎ直しています") : t("アカウントを読み込めませんでした"))
               : t("アカウントを追加してください")}</div>
         )}
       </div>

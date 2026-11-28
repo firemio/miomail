@@ -67,6 +67,8 @@ interface MailState {
    * サーバーが止まっているだけなのに「アカウントを追加してください」と出ていた。
    */
   connectionError: string | null
+  /** 読み込めなくなった時刻(ms)。読めている間は null。待った長さで案内を変えるのに使う。 */
+  connectionLostAt: number | null
   setConnectionError: (message: string | null) => void
   clearSyncError: () => void
   loadAccounts: () => Promise<void>
@@ -111,7 +113,13 @@ export const useMailStore = create<MailState>((set, get) => ({
   clearSyncError: () => set({ syncError: null }),
 
   connectionError: null,
-  setConnectionError: (message) => set({ connectionError: message }),
+  connectionLostAt: null,
+  setConnectionError: (message) =>
+    set((state) =>
+      message === null
+        ? { connectionError: null, connectionLostAt: null }
+        : { connectionError: message, connectionLostAt: state.connectionLostAt ?? Date.now() }
+    ),
 
   loadAccounts: async () => {
     let accounts: Account[]
@@ -134,10 +142,10 @@ export const useMailStore = create<MailState>((set, get) => ({
         )
       })
     } catch (error) {
-      set({ connectionError: error instanceof Error ? error.message : String(error) })
+      get().setConnectionError(error instanceof Error ? error.message : String(error))
       throw error
     }
-    set({ accounts, connectionError: null })
+    set({ accounts, connectionError: null, connectionLostAt: null })
 
     if (accounts.length > 0) {
       await get().syncAllFolders()

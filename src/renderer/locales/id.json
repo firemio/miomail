@@ -375,5 +375,8 @@
   "アカウントもメールも消えていません。サーバーが動き出すと、自動でつなぎ直します。": "Akun dan email Anda tidak hilang. MioMail akan terhubung kembali secara otomatis setelah server berjalan.",
   "Muse のスペースで使っている場合は、Muse に「sh ~/miomail-start.sh を実行して」と頼んでください。": "Jika Anda memakai ruang Muse, minta Muse menjalankan \"sh ~/miomail-start.sh\".",
   "アカウントを読み込めませんでした": "Gagal memuat akun",
-  "もう一度試す": "Coba lagi"
+  "もう一度試す": "Coba lagi",
+  "MioMail を起動しています": "Memulai MioMail",
+  "MioMail につなぎ直しています": "Menghubungkan kembali ke MioMail",
+  "そのままお待ちください。アカウントもメールも消えていません。": "Mohon tunggu sebentar. Akun dan email Anda tidak hilang."
 }

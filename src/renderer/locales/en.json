@@ -375,5 +375,8 @@
   "アカウントもメールも消えていません。サーバーが動き出すと、自動でつなぎ直します。": "Your accounts and mail are still there. MioMail will reconnect automatically once the server is running.",
   "Muse のスペースで使っている場合は、Muse に「sh ~/miomail-start.sh を実行して」と頼んでください。": "If you are using a Muse space, ask Muse to run \"sh ~/miomail-start.sh\".",
   "アカウントを読み込めませんでした": "Couldn't load your accounts",
-  "もう一度試す": "Try again"
+  "もう一度試す": "Try again",
+  "MioMail を起動しています": "Starting MioMail",
+  "MioMail につなぎ直しています": "Reconnecting to MioMail",
+  "そのままお待ちください。アカウントもメールも消えていません。": "Please wait a moment. Your accounts and mail are still there."
 }

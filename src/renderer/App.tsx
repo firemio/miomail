@@ -29,6 +29,17 @@ import { ConnectionBanner } from './components/layout/ConnectionBanner'
 /** 繋がらない間、つなぎ直しを試す間隔。 */
 const RECONNECT_INTERVAL_MS = 10_000
 
+/**
+ * Web ブリッジで繋がらなくなってから、静かに待つ長さ。この間は細かく試し、案内は
+ * 「起動しています」と進み具合だけにする(ボタンは出さない)。
+ *
+ * v2.1.27 までは最初から「繋がりません」と「もう一度試す」を出し、試すのは10秒おきだった。
+ * Muse のスペースでは、開いたときに止まっていれば中継が起動する。起動は2秒ほどで済むのに
+ * 画面が戻るまで十数秒かかり、ボタンを押さないと戻らないように見えた。
+ */
+const QUIET_WAIT_MS = 60_000
+const QUIET_RECONNECT_INTERVAL_MS = 2_000
+
 /** イベントの受け口。デスクトップ版は Tauri、Web ブリッジは SSE。 */
 const listen = isBridgeRuntime
   ? (bridgeListen as unknown as typeof tauriListen)
@@ -61,6 +72,10 @@ export default function App() {
   const currentMessageId = currentMessage?.id
   const { refreshMods } = useCharacterStore()
   const connectionError = useMailStore((state) => state.connectionError)
+  const connectionLostAt = useMailStore((state) => state.connectionLostAt)
+  // 静かに待つ長さ(QUIET_WAIT_MS)を過ぎても戻らなかったか
+  const [waitedLong, setWaitedLong] = useState(false)
+  const waitingQuietly = isBridgeRuntime && connectionLostAt !== null && !waitedLong
   const [connecting, setConnecting] = useState(false)
   const connectingRef = useRef(false)
   const [sentDelivery, setSentDelivery] = useState<SentDeliveryHandoff | null>(null)
@@ -84,7 +99,7 @@ export default function App() {
   // 読めなかったときは設定画面を出さない。0件なのではなく、サーバーに繋がっていないだけ
   // かもしれないため(connectionError が立ち、ConnectionBanner が知らせる)。
   const connect = useCallback(async () => {
-    // 10秒おきの試行・繋がった知らせ・ボタンが重なっても、走らせるのは1本だけ
+    // 繰り返しの試行・繋がった知らせ・ボタンが重なっても、走らせるのは1本だけ
     if (connectingRef.current) return
     connectingRef.current = true
     setConnecting(true)
@@ -108,12 +123,27 @@ export default function App() {
     void connect()
   }, [connect])
 
-  // 繋がらない間は、10秒おきに試す。サーバーが動き出したら、何もしなくても元に戻る
   useEffect(() => {
-    if (!connectionError) return
-    const timer = window.setInterval(() => void connect(), RECONNECT_INTERVAL_MS)
+    setWaitedLong(false)
+    if (connectionLostAt === null) return
+    const timer = window.setTimeout(
+      () => setWaitedLong(true),
+      Math.max(0, connectionLostAt + QUIET_WAIT_MS - Date.now())
+    )
+    return () => window.clearTimeout(timer)
+  }, [connectionLostAt])
+
+  // 繋がらない間は、自分で試し続ける(静かに待つ間は2秒おき、そのあとは10秒おき)。
+  // サーバーが動き出したら、何もしなくても元に戻る
+  const disconnected = connectionLostAt !== null
+  useEffect(() => {
+    if (!disconnected) return
+    const timer = window.setInterval(
+      () => void connect(),
+      waitingQuietly ? QUIET_RECONNECT_INTERVAL_MS : RECONNECT_INTERVAL_MS
+    )
     return () => window.clearInterval(timer)
-  }, [connect, connectionError])
+  }, [connect, disconnected, waitingQuietly])
 
   // 開いたままサーバーだけが止まったとき(仮想マシンの入れ替わりなど)も知らせる
   useEffect(() => {
@@ -207,7 +237,14 @@ export default function App() {
         <TitleBar />
 
         {connectionError && (
-          <ConnectionBanner error={connectionError} retrying={connecting} onRetry={() => void connect()} />
+          <ConnectionBanner
+            error={connectionError}
+            since={connectionLostAt ?? Date.now()}
+            quiet={waitingQuietly}
+            quietMs={QUIET_WAIT_MS}
+            retrying={connecting}
+            onRetry={() => void connect()}
+          />
         )}
 
         <div className={`flex flex-1 overflow-hidden ${narrow ? 'px-1.5 pb-1.5' : 'px-3 pb-3'}`}>
