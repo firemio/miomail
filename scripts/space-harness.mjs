@@ -17,7 +17,9 @@
 //      中継に起動も試させるときは MIOMAIL_START_SCRIPT=<起動する sh> を付ける
 //   4. curl -X POST http://127.0.0.1:7411/take-snapshot   … いまの HTML を写しとして取り、部品に切る
 //   5. http://127.0.0.1:7411/ を開く。ページで window.__log(中継の記録)、window.__status()
-//      (起動中の表示)、await window.probe()(枠の中のテーマ・言語・案内・相棒の位置)が読める
+//      (起動中の表示)、await window.probe()(枠の中のテーマ・言語・案内・相棒の位置)が読める。
+//      枠の中は外から触れないので、操作も probe 経由: probe({ click: '文字' }) でその文字を含むボタンを押し、
+//      probe({ buttons: 1 }) でいま出ているボタンの名前が返る
 //        /?csp=1            親ページに nonce 付きの CSP を掛ける(PC の Muse と同じ。無しがスマホと同じ)
 //        /?fail=part-01.bin&times=2   その部品を、初めの2回だけ失敗させる(times=99 で失敗し続ける)
 // 表示されていないブラウザーの枠では描画が止まり、resize や media query の変化が届かない。
@@ -66,9 +68,24 @@ addEventListener('message', function (event) {
   var aside = document.querySelector('aside')
   var storage = 'ok'
   try { void localStorage.length } catch (e) { storage = e.name }
+  // 試験のための操作: probe({ click: '文字' }) で、その文字を含むボタンを押す。
+  // probe({ buttons: 1 }) で、いま出ているボタンの名前を返す
+  var labelOf = function (e) {
+    return [e.getAttribute('aria-label') || '', e.getAttribute('title') || '', e.innerText || ''].join(' ').trim()
+  }
+  var controls = Array.prototype.slice.call(document.querySelectorAll('button, [role="button"]'))
+  var clicked = null
+  if (typeof d.click === 'string') {
+    clicked = false
+    for (var i = 0; i < controls.length; i++) {
+      if (labelOf(controls[i]).indexOf(d.click) >= 0) { controls[i].click(); clicked = true; break }
+    }
+  }
   parent.postMessage({
     probe: 1,
     id: d.id,
+    clicked: clicked,
+    buttons: d.buttons ? controls.map(labelOf).filter(Boolean).slice(0, 120) : null,
     theme: document.documentElement.dataset.theme || null,
     lang: document.documentElement.lang || null,
     banner: banner ? banner.innerText.replace(/\\s+/g, ' ').slice(0, 400) : null,
@@ -116,12 +133,12 @@ const stamp = () => Math.round(performance.now() - window.__t0)
 window.__status = () => { const s = document.querySelector('[role="status"]'); return s ? s.textContent : null }
 let probeId = 0
 const probes = new Map()
-window.probe = () => new Promise((resolve) => {
+window.probe = (extra) => new Promise((resolve) => {
   const frame = document.querySelector('iframe')
   if (!frame) { resolve({ noFrame: true }); return }
   const id = ++probeId
   probes.set(id, resolve)
-  frame.contentWindow.postMessage({ probe: 1, id }, '*')
+  frame.contentWindow.postMessage({ ...(extra || {}), probe: 1, id }, '*')
   setTimeout(() => { if (probes.delete(id)) resolve({ timeout: true }) }, 3000)
 })
 addEventListener('message', (event) => {
