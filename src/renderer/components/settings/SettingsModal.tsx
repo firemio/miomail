@@ -193,7 +193,10 @@ export function SettingsModal() {
           )}
         </nav>
 
-        <div className="flex min-w-0 flex-1 flex-col">
+        {/* min-h-0 が要る。1カラム表示ではこの箱が縦に並ぶので、無いと中身の高さまで伸び、
+            下の overflow-y-auto が「送る必要なし」になって、画面の外の設定に届かなくなる
+            (v2.1.28 まで、スマホ幅では設定がスクロールできなかった) */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <header
             className={`flex shrink-0 items-center justify-between border-b border-sumi-border/70 ${
               narrow ? 'h-10 px-4' : 'h-[78px] px-7'

@@ -214,8 +214,10 @@ function ComposeEditor({
     closeCompose(draft.id, true)
   }
 
+  // min-h-0 が要る。上に下書きのタブの段があるので、無いとこの箱が中身の高さより縮まず、
+  // 背の低い画面(スマホでキーボードが出ているときなど)で「送信」の段が枠の外へ切れる
   const containerClass = docked
-    ? 'flex h-full min-w-0 flex-1 flex-col bg-[linear-gradient(180deg,rgba(255,253,251,0.98)_0%,rgba(255,246,241,0.98)_100%)]'
+    ? 'flex h-full min-h-0 min-w-0 flex-1 flex-col bg-[linear-gradient(180deg,rgba(255,253,251,0.98)_0%,rgba(255,246,241,0.98)_100%)]'
     : 'compose-draft-floating pointer-events-auto flex h-[72vh] min-h-[620px] w-[540px] max-w-[calc(100vw-120px)] flex-col overflow-hidden rounded-[30px] border border-white/85 bg-[linear-gradient(180deg,rgba(255,253,251,0.995)_0%,rgba(255,246,241,0.99)_100%)] shadow-[0_30px_80px_rgba(181,132,112,0.24)] backdrop-blur-md'
 
   return (
@@ -317,7 +319,9 @@ function ComposeEditor({
         </div>
       )}
 
-      <div className="flex flex-1 flex-col overflow-hidden">
+      {/* 1カラム表示では、入りきらないときに切らずに送れるようにする(本文は最低限の高さを残す)。
+          広い画面はこれまでどおり、本文の欄だけが伸び縮みする */}
+      <div className={`flex min-h-0 flex-1 flex-col ${narrow ? 'overflow-y-auto' : 'overflow-hidden'}`}>
         <div className={`shrink-0 border-b border-white/70 ${narrow ? 'space-y-2 px-3 py-2.5' : 'space-y-3 px-5 py-4'}`}>
           {accounts.length > 1 && (
             <div className="flex items-center gap-2">
@@ -386,7 +390,7 @@ function ComposeEditor({
           </div>
         </div>
 
-        <div className="flex-1 overflow-hidden">
+        <div className={`flex-1 overflow-hidden ${narrow ? 'min-h-[7.5rem]' : ''}`}>
           <textarea
             value={draft.body}
             onChange={(event) => updateComposeDraft(draft.id, { body: event.target.value })}
