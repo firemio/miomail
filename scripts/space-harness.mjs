@@ -22,6 +22,7 @@
 //      probe({ buttons: 1 }) でいま出ているボタンの名前が返る
 //        /?csp=1            親ページに nonce 付きの CSP を掛ける(PC の Muse と同じ。無しがスマホと同じ)
 //        /?fail=part-01.bin&times=2   その部品を、初めの2回だけ失敗させる(times=99 で失敗し続ける)
+//        /pair              画面を2つ並べて開く。window.a.probe() / window.b.probe() で左右を読める
 // 表示されていないブラウザーの枠では描画が止まり、resize や media query の変化が届かない。
 // 状態を読む前にスクリーンショットを1枚撮ると進む。
 import http from 'node:http'
@@ -93,6 +94,8 @@ addEventListener('message', function (event) {
     bannerProgress: banner && banner.querySelector('[role="progressbar"]') ? Number(banner.querySelector('[role="progressbar"]').getAttribute('aria-valuenow')) : null,
     bannerButtons: banner ? banner.querySelectorAll('button').length : null,
     companion: companion ? [companion.style.left, companion.style.top, companion.dataset.mascot] : null,
+    // 相棒のまわりに出ている字(なかよし度の数字など)
+    companionText: companion ? companion.innerText.replace(/\\s+/g, ' ').trim().slice(0, 80) : null,
     // 相棒が何で描かれているか("egg" はたまご。MOD が読めていないと、育っていてもたまごになる)
     companionRenderer: companion && companion.querySelector('[data-character-renderer]') ? companion.querySelector('[data-character-renderer]').dataset.characterRenderer : null,
     companionMod: companion && companion.querySelector('[data-character-mod]') ? companion.querySelector('[data-character-mod]').dataset.characterMod : null,
@@ -166,6 +169,17 @@ function outer(nonce) {
 </body></html>`
 }
 
+// 画面を2つ並べて開くページ。同じ MioMail を見ている画面が2つあるとき(スペースが2つ、スマホと PC)
+// の動きを確かめる。外側のページから window.a.probe() / window.b.probe() で左右それぞれを読める。
+// 2つとも表に出ているので、どちらも知らせ(__events_poll)を取りに行く(裏のタブは取りに行かない)。
+const PAIR = `<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>MioMail 試験台(2画面)</title>
+<style>html,body{margin:0;height:100%}body{display:flex}iframe{flex:1;min-width:0;height:100%;border:0;border-right:2px solid #888}</style>
+</head><body>
+<iframe id="a" src="/"></iframe><iframe id="b" src="/"></iframe>
+<script>window.a = document.getElementById('a').contentWindow; window.b = document.getElementById('b').contentWindow</script>
+</body></html>`
+
 function readBody(request) {
   return new Promise((resolve) => {
     const chunks = []
@@ -191,6 +205,9 @@ const server = http.createServer(async (request, response) => {
       if (nonce) headers['Content-Security-Policy'] = `script-src 'nonce-${nonce}'`
       response.writeHead(200, headers)
       response.end(outer(nonce))
+    } else if (request.method === 'GET' && url.pathname === '/pair') {
+      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
+      response.end(PAIR)
     } else if (request.method === 'GET' && url.pathname === '/manifest.json') {
       if (!manifest) { response.writeHead(503, CORS); response.end('no snapshot'); return }
       response.writeHead(200, { ...CORS, 'Content-Type': 'application/json' })
