@@ -8,6 +8,7 @@ import {
   getMascotPhase,
   getMascotPhaseLabel,
   getMascotProgress,
+  tendMascot,
   useMascotStore,
 } from '../../stores/mascotStore'
 import { MascotRenderer } from '../characters/MascotRenderer'
@@ -129,7 +130,8 @@ export function CourierCompanionDock({ compact = false }: { compact?: boolean })
 
   useEffect(() => {
     refreshMascotState()
-    const timer = window.setInterval(() => refreshMascotState(), 60_000)
+    // 1分おきの手入れは、ほかの画面が預けた状態を取り込んでから(tendMascot)
+    const timer = window.setInterval(() => void tendMascot(), 60_000)
     return () => window.clearInterval(timer)
   }, [refreshMascotState])
 

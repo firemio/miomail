@@ -1,6 +1,6 @@
 import type { MascotId } from '../data/mascots'
 import { isNarrowViewport } from './useNarrowLayout'
-import { safeStorage } from './safeStorage'
+import { keepStorageKeyPerScreen, safeStorage } from './safeStorage'
 
 export interface CompanionPosition {
   x: number
@@ -10,6 +10,16 @@ export interface CompanionPosition {
 const STORAGE_KEY = 'miomail-companion-position'
 /** 1カラム表示での居場所は別に覚える(広い画面で決めた居場所を上書きしないため)。 */
 const NARROW_STORAGE_KEY = 'miomail-companion-position-narrow'
+
+// 居場所は、開いている間は画面ごと。ほかの画面の相棒が歩いても、こちらの相棒は飛ばない
+// (開いたときは、最後に覚えた居場所から始まる)
+keepStorageKeyPerScreen(STORAGE_KEY)
+keepStorageKeyPerScreen(NARROW_STORAGE_KEY)
+
+/** 相棒の居場所のキーか(設定を取り直したとき、居場所を読み直すかどうかの判断に使う)。 */
+export function isCompanionPositionKey(key: string): boolean {
+  return key === STORAGE_KEY || key === NARROW_STORAGE_KEY
+}
 const MARGIN = 28
 const SIZE = 96
 

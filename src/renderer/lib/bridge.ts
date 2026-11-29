@@ -27,10 +27,12 @@
 
 import type { PickedFile } from '../types'
 import {
+  adoptStoredValues,
   hydrateStorage,
   setStoragePersistAllowed,
   setStoragePersistHook,
   storageIsNative,
+  storageKeyIsPerScreen,
 } from './safeStorage'
 
 const BASE = '/__miomail'
@@ -258,6 +260,14 @@ if (settingsLiveOnServer) {
 const pendingSettings = new Map<string, string | null>()
 let settingWriteSeq = 0
 const latestSettingWrite = new Map<string, number>()
+/** いま預けている途中のキー(キーごとの本数)。返事が来るまで、サーバーの値は古いかもしれない。 */
+const settingsInFlight = new Map<string, number>()
+
+/**
+ * この画面の名前。設定を預けるときに添える。サーバーは「設定が変わった」の知らせに
+ * そのまま載せるので、自分が預けた分の知らせを聞き流せる。
+ */
+const SCREEN_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 
 /**
  * 設定を1つ預ける。`lib/safeStorage.ts` から呼ばれる。
@@ -268,12 +278,17 @@ export async function persistSetting(key: string, value: string | null): Promise
   settingWriteSeq += 1
   const seq = settingWriteSeq
   latestSettingWrite.set(key, seq)
+  settingsInFlight.set(key, (settingsInFlight.get(key) ?? 0) + 1)
   try {
-    await callServer('__settings_set', { key, value })
+    await callServer('__settings_set', { key, value, origin: SCREEN_ID })
     if (latestSettingWrite.get(key) === seq) pendingSettings.delete(key)
   } catch (error) {
     if (latestSettingWrite.get(key) === seq) pendingSettings.set(key, value)
     throw error
+  } finally {
+    const left = (settingsInFlight.get(key) ?? 1) - 1
+    if (left > 0) settingsInFlight.set(key, left)
+    else settingsInFlight.delete(key)
   }
 }
 
@@ -347,6 +362,67 @@ export function refreshStoredSettings(timeoutMs = 6000): Promise<boolean> {
     settingsRefreshing = null
   })
   return settingsRefreshing
+}
+
+let settingsSyncing: Promise<boolean> | null = null
+let settingsSyncWanted = false
+
+/**
+ * 開いている間に、ほかの画面が預けた設定を取り込む。取り込めたら true。
+ *
+ * 設定は画面が丸ごと持っていて、変えた画面がサーバーへ預ける。同じ MioMail を見ている画面が
+ * 2つあると(スペースが2つ、スマホと PC、裏に残った枠)、片方で変えた値をもう片方は知らない。
+ * 知らないまま自分の値を預けると、新しい方を古い値で上書きしてしまう(v2.1.30 まで。
+ * 相棒を育てても、開いたままの別の画面が1分以内に巻き戻していた)。
+ *
+ * 呼ぶのは、サーバーから「設定が変わった」と知らされたとき、相棒の1分おきの手入れの前、
+ * 画面が表に出たとき。
+ *
+ * - サーバーの値が正。ただし、この画面が預けている途中・預けそこねた・取りに行ったあとで
+ *   変えたキーは、手元の方が新しいので、そのままにする。
+ * - 画面ごとに持つキー(相棒の居場所、書きかけのメール)は取り込まない。
+ * - まだ1回も取り直せていないときは、起動のときと同じ道(まるごと入れ替える)。
+ */
+export function syncStoredSettings(timeoutMs = 6000): Promise<boolean> {
+  if (!settingsLiveOnServer) return Promise.resolve(true)
+  if (!settingsFresh) return refreshStoredSettings(timeoutMs)
+  if (settingsSyncing) {
+    // 取りに行っている最中に、また変わったかもしれない。済んだら、もう1回取りに行く
+    settingsSyncWanted = true
+    return settingsSyncing
+  }
+
+  const run = async (): Promise<boolean> => {
+    const startedAt = settingWriteSeq
+    const busy = new Set(settingsInFlight.keys())
+    try {
+      const all = await withTimeout(
+        callServer<Record<string, string>>('__settings_all', {}),
+        timeoutMs
+      )
+      adoptStoredValues(
+        all && typeof all === 'object' ? all : {},
+        (key) =>
+          busy.has(key) ||
+          settingsInFlight.has(key) ||
+          pendingSettings.has(key) ||
+          (latestSettingWrite.get(key) ?? 0) > startedAt
+      )
+      return true
+    } catch {
+      // 繋がらないときは、次の機会にまた取りに行く
+      return false
+    }
+  }
+
+  settingsSyncing = run().finally(() => {
+    settingsSyncing = null
+    if (settingsSyncWanted) {
+      settingsSyncWanted = false
+      void syncStoredSettings(timeoutMs)
+    }
+  })
+  return settingsSyncing
 }
 
 if (isBridgeRuntime) {
@@ -721,5 +797,35 @@ export function bridgeListen(name: string, handler: EventHandler): Promise<() =>
 
   return Promise.resolve(() => {
     handlers.get(name)?.delete(handler)
+  })
+}
+
+// ---------------------------------------------------------------------------
+// ほかの画面が設定を変えたとき
+// ---------------------------------------------------------------------------
+
+/** サーバーが、設定を預かるたびに流す知らせ。payload = `{ key, origin }`(値は載らない)。 */
+const SETTINGS_CHANGED_EVENT = 'miomail://settings-changed'
+
+if (settingsLiveOnServer) {
+  void bridgeListen(SETTINGS_CHANGED_EVENT, (event) => {
+    const payload = event.payload as { key?: unknown; origin?: unknown } | null
+    // 自分が預けた分。手元の方が新しいこともあるので、取りに行かない
+    if (payload?.origin === SCREEN_ID) return
+    if (typeof payload?.key === 'string' && storageKeyIsPerScreen(payload.key)) return
+    void syncStoredSettings()
+  })
+
+  // 隠れている間は知らせを取りに行っていない。表に出たら、まとめて取り直す
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') void syncStoredSettings()
+    })
+  }
+
+  // 繋がっていなかった間の知らせは届かない(サーバーが起動し直すと、控えも消える)。
+  // 繋がり直したら取り直す
+  onBridgeConnection((next) => {
+    if (next.online) void syncStoredSettings()
   })
 }

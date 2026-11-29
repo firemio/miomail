@@ -162,7 +162,8 @@ export const useCharacterStore = create<CharacterStore>((set, get) => ({
 }))
 
 // サーバーから設定を取り直したら、選んでいる MOD も読み直す
-onStorageHydrated(() => {
+onStorageHydrated((changed) => {
+  if (!changed.has(STORAGE_KEY)) return
   useCharacterStore.setState(loadSelection())
 })
 

@@ -105,7 +105,8 @@ export function setStoragePersistAllowed(allowed: boolean): void {
   persistAllowed = allowed
 }
 
-type HydrateListener = () => void
+/** 変わったキーの名前が渡る。自分のキーが入っていなければ、読み直さなくてよい。 */
+type HydrateListener = (changed: ReadonlySet<string>) => void
 
 const hydrateListeners = new Set<HydrateListener>()
 
@@ -121,30 +122,76 @@ export function onStorageHydrated(listener: HydrateListener): () => void {
 }
 
 /**
- * サーバーから取り直した設定で、手元の値をまるごと入れ替える(サーバーの値が正)。
- * localStorage が使える場所では何もしない。中身が変わったときだけ true を返す。
+ * 開いている間は、画面ごとに持つキー(相棒の居場所、書きかけのメール)。
+ * 起動のときはサーバーの値で始めるが、開いている間に、ほかの画面の値では入れ替えない
+ * (相棒が急に飛んだり、書いている最中の文面が差し替わったりしないように)。
  */
-export function hydrateStorage(values: Record<string, string>): boolean {
-  if (storageIsNative()) return false
-  const entries = Object.entries(values).filter(
-    (entry): entry is [string, string] => typeof entry[1] === 'string'
-  )
-  const same =
-    entries.length === memory.size && entries.every(([key, value]) => memory.get(key) === value)
-  if (same) return false
+const perScreenKeys = new Set<string>()
 
-  memory.clear()
-  for (const [key, value] of entries) {
-    memory.set(key, value)
+export function keepStorageKeyPerScreen(key: string): void {
+  perScreenKeys.add(key)
+}
+
+export function storageKeyIsPerScreen(key: string): boolean {
+  return perScreenKeys.has(key)
+}
+
+/**
+ * サーバーの値を手元へ取り込む。`keep` が true を返すキーは手元のままにする。
+ * サーバーに無いキーは手元からも消す。1つでも変わったら、変わったキーを聞き手に渡す。
+ */
+function applyServerValues(
+  values: Record<string, string>,
+  keep: (key: string) => boolean
+): boolean {
+  const incoming = new Map<string, string>()
+  for (const [key, value] of Object.entries(values)) {
+    if (typeof value === 'string') incoming.set(key, value)
   }
+
+  const changed = new Set<string>()
+  for (const key of Array.from(memory.keys())) {
+    if (incoming.has(key) || keep(key)) continue
+    memory.delete(key)
+    changed.add(key)
+  }
+  for (const [key, value] of incoming) {
+    if (memory.get(key) === value || keep(key)) continue
+    memory.set(key, value)
+    changed.add(key)
+  }
+  if (changed.size === 0) return false
+
   for (const listener of hydrateListeners) {
     try {
-      listener()
+      listener(changed)
     } catch {
       // 1つのストアが読み直せなくても、ほかは続ける
     }
   }
   return true
+}
+
+/**
+ * サーバーから取り直した設定で、手元の値をまるごと入れ替える(サーバーの値が正)。
+ * 起動のときに使う。localStorage が使える場所では何もしない。中身が変わったときだけ true を返す。
+ */
+export function hydrateStorage(values: Record<string, string>): boolean {
+  if (storageIsNative()) return false
+  return applyServerValues(values, () => false)
+}
+
+/**
+ * 開いている間に、ほかの画面が預けた値を取り込む。
+ * 画面ごとに持つキーと、`keep` が true を返すキー(まだ預けている途中の値など、手元の方が
+ * 新しいもの)は、手元のままにする。中身が変わったときだけ true を返す。
+ */
+export function adoptStoredValues(
+  values: Record<string, string>,
+  keep: (key: string) => boolean
+): boolean {
+  if (storageIsNative()) return false
+  return applyServerValues(values, (key) => perScreenKeys.has(key) || keep(key))
 }
 
 function remember(key: string, value: string | null) {
@@ -166,16 +213,32 @@ export const safeStorage = {
   },
   setItem(key: string, value: string): void {
     try {
-      store().setItem(key, value)
-      remember(key, value)
+      const backing = store()
+      if (native) {
+        backing.setItem(key, value)
+        return
+      }
+      // 変わっていない値は、サーバーへ預け直さない。
+      // 相棒の状態は1分おきに保存し直される(手元に持っている状態を丸ごと)。v2.1.30 までは
+      // それを毎回預けていたので、開いたままの別の画面が、こちらで育てた分を1分以内に
+      // 古い状態で上書きしていた。
+      const before = backing.getItem(key)
+      backing.setItem(key, value)
+      if (before !== value) remember(key, value)
     } catch {
       // 容量いっぱいなどは諦める。画面は動き続ける。
     }
   },
   removeItem(key: string): void {
     try {
-      store().removeItem(key)
-      remember(key, null)
+      const backing = store()
+      if (native) {
+        backing.removeItem(key)
+        return
+      }
+      const before = backing.getItem(key)
+      backing.removeItem(key)
+      if (before !== null) remember(key, null)
     } catch {
       // 同上
     }

@@ -46,7 +46,8 @@ export const useLanguage = create<{ language: Language; setLanguage: (language: 
 }))
 
 // サーバーから設定を取り直したら、言語も読み直す(置いた写しの画面は古い値で始まるため)
-onStorageHydrated(() => {
+onStorageHydrated((changed) => {
+  if (!changed.has(STORAGE_KEY)) return
   useLanguage.setState({ language: loadLanguage() })
 })
 

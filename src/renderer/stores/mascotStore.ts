@@ -1,6 +1,7 @@
 import { t } from '../lib/i18n'
 import { create } from 'zustand'
 import { MASCOT_IDS, type MascotId } from '../data/mascots'
+import { syncStoredSettings } from '../lib/bridge'
 import { onStorageHydrated, safeStorage } from '../lib/safeStorage'
 
 const STORAGE_KEY = 'miomail-mascot-state'
@@ -670,7 +671,21 @@ export function getMascotMoodFace(care: MascotCareStats): MascotMoodFace {
 
 // サーバーから設定を取り直したら、相棒の選択・なかよし度・お世話の状態も読み直す。
 // 置いた写しの画面は古い値で始まるので、これをしないと開き直すたびに成長が巻き戻る。
+// 開いている間に、ほかの画面で育てた分が届いたときも同じ。
 // 進化の演出は出さない(読み直しただけで、いま育ったわけではないため)。
-onStorageHydrated(() => {
+onStorageHydrated((changed) => {
+  if (!changed.has(STORAGE_KEY)) return
   useMascotStore.setState({ ...loadInitialState(), evolutionEvent: null })
 })
+
+/**
+ * 1分おきの手入れ。お世話の数字を、過ぎた時間のぶん進める。
+ *
+ * 先に、ほかの画面が預けた状態を取り込む。手入れは、手元に持っている状態を丸ごと保存する。
+ * 取り込まずに進めると、別の画面で育てた分を、古い状態で上書きしてしまう(v2.1.30 まで)。
+ * 設定をサーバーへ預けていない場所(デスクトップ版など)では、取り込みは何もしない。
+ */
+export async function tendMascot(): Promise<void> {
+  await syncStoredSettings()
+  useMascotStore.getState().refreshMascotState()
+}

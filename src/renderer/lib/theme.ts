@@ -1,7 +1,7 @@
 import { THEME_IDS, type ThemeId } from '../data/themes'
 import { safeStorage } from './safeStorage'
 
-const THEME_STORAGE_KEY = 'miomail-ui-theme'
+export const THEME_STORAGE_KEY = 'miomail-ui-theme'
 
 export function getDefaultThemeId(): ThemeId {
   return 'petal-pop'

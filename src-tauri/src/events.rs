@@ -15,6 +15,9 @@ use tokio::sync::broadcast;
 pub const NEW_MAIL: &str = "miomail://new-mail";
 /// MCP サーバー(別プロセス)経由の送信。payload = `{ to, subject }`。
 pub const MCP_MAIL_SENT: &str = "miomail://mcp-mail-sent";
+/// Web ブリッジで、画面が預けた設定が変わった。payload = `{ key, origin }`(値は載せない)。
+/// 同じ MioMail を見ているほかの画面が、これを聞いて設定を取り直す。
+pub const SETTINGS_CHANGED: &str = "miomail://settings-changed";
 
 /// 1イベント = フロントの `listen(name, …)` 1回分。
 #[derive(Clone, Debug)]

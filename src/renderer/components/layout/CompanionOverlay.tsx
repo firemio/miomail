@@ -9,10 +9,11 @@ import {
   getMascotPhase,
   getMascotPhaseLabel,
   getMascotProgress,
+  tendMascot,
   useMascotStore,
 } from '../../stores/mascotStore'
 import { useUIStore } from '../../stores/uiStore'
-import { blocksSmallControl, clampCompanionPosition, findFreeCompanionPosition, getCompanionTravelRule, loadCompanionPosition, NARROW_COMPANION_SIZE, randomCompanionPosition, saveCompanionPosition, type CompanionPosition } from '../../lib/companionPosition'
+import { blocksSmallControl, clampCompanionPosition, findFreeCompanionPosition, getCompanionTravelRule, isCompanionPositionKey, loadCompanionPosition, NARROW_COMPANION_SIZE, randomCompanionPosition, saveCompanionPosition, type CompanionPosition } from '../../lib/companionPosition'
 import type { SentDeliveryHandoff } from './CourierDeliveryOverlay'
 import { MascotRenderer } from '../characters/MascotRenderer'
 import { useIsNarrowLayout } from '../../lib/useNarrowLayout'
@@ -74,7 +75,8 @@ export function CompanionOverlay({ sentDelivery, onSentDeliveryHandoffComplete }
 
   useEffect(() => {
     refreshMascotState()
-    const timer = window.setInterval(refreshMascotState, 60_000)
+    // 1分おきの手入れは、ほかの画面が預けた状態を取り込んでから(tendMascot)
+    const timer = window.setInterval(() => void tendMascot(), 60_000)
     return () => window.clearInterval(timer)
   }, [refreshMascotState])
 
@@ -112,8 +114,10 @@ export function CompanionOverlay({ sentDelivery, onSentDeliveryHandoffComplete }
     return () => window.removeEventListener('resize', handleResize)
   }, [])
 
-  // サーバーから設定を取り直したら、覚えていた居場所へ戻る(つかんでいる最中は動かさない)
-  useEffect(() => onStorageHydrated(() => {
+  // サーバーから設定を取り直して居場所が変わったら、覚えていた居場所へ戻る
+  // (つかんでいる最中は動かさない)。ほかの設定が変わっただけなら、歩いている途中で止めない
+  useEffect(() => onStorageHydrated((changed) => {
+    if (!Array.from(changed).some(isCompanionPositionKey)) return
     if (dragRef.current) return
     const saved = loadCompanionPosition()
     positionRef.current = saved

@@ -1138,6 +1138,16 @@ async fn dispatch(ctx: &Ctx, cmd: &str, args: Value) -> Result<Value, String> {
                 .filter(|value| !value.is_null())
                 .and_then(Value::as_str);
             web_settings_set(db, &key, value)?;
+            // 同じ MioMail を見ているほかの画面(スペースが2つ、スマホと PC など)へ知らせる。
+            // 聞いた画面は `__settings_all` で取り直す。これが無かった頃は、ほかの画面は変わった
+            // ことを知らず、自分の持っている古い値で上書きしていた(相棒の成長が巻き戻った)。
+            // 値は載せない(書きかけのメールも通る)。origin は預けた画面の名前で、
+            // その画面は自分の分を聞き流す。
+            let origin = arg(&args, "origin", "origin").and_then(Value::as_str);
+            events::publish(
+                events::SETTINGS_CHANGED,
+                json!({ "key": key, "origin": origin }),
+            );
             Ok(Value::Null)
         }
         "__attachment_bytes" => {

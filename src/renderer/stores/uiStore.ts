@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { type ThemeId } from '../data/themes'
-import { loadThemeId, persistThemeId } from '../lib/theme'
-import { onStorageHydrated, safeStorage } from '../lib/safeStorage'
+import { loadThemeId, persistThemeId, THEME_STORAGE_KEY } from '../lib/theme'
+import { keepStorageKeyPerScreen, onStorageHydrated, safeStorage } from '../lib/safeStorage'
 
 export type ComposeMode = 'new' | 'reply' | 'forward'
 /** 狭い画面で表示しているペイン(フォルダ → 一覧 → 本文 の順に進む)。 */
@@ -60,6 +60,10 @@ export interface ComposeDraft {
 }
 
 const COMPOSE_DRAFTS_STORAGE_KEY = 'miomail.compose-drafts.v1'
+
+// 書きかけのメールは、開いている間は画面ごと。ほかの画面で書いている文面で、こちらの
+// 書きかけを差し替えない(開いたときは、最後に預けた書きかけから始まる)
+keepStorageKeyPerScreen(COMPOSE_DRAFTS_STORAGE_KEY)
 
 interface PersistedComposeState {
   drafts: ComposeDraft[]
@@ -469,13 +473,14 @@ useUIStore.subscribe((state) => {
   persistComposeState(composeState)
 })
 
-// サーバーから設定を取り直したら、テーマと書きかけのメールも読み直す。
+// サーバーから設定を取り直したら、テーマと書きかけのメールも読み直す(変わった方だけ)。
 // 読み直した中身をそのまま保存し直さないよう、「最後に保存した形」も合わせておく。
-onStorageHydrated(() => {
+onStorageHydrated((changed) => {
+  if (changed.has(THEME_STORAGE_KEY)) useUIStore.setState({ themeId: loadThemeId() })
+  if (!changed.has(COMPOSE_DRAFTS_STORAGE_KEY)) return
   const composeState = loadComposeState()
   lastPersistedComposeState = JSON.stringify(composeState)
   useUIStore.setState((state) => ({
-    themeId: loadThemeId(),
     composeDrafts: composeState.drafts,
     activeDockedComposeId: composeState.activeDockedComposeId,
     // 書きかけが戻ってきたら、開いた直後と同じく一覧を見せる(続きは下の帯から開ける)
