@@ -108,6 +108,11 @@ export default function App() {
       // (待たない。アカウントの読み込みとは独立で、失敗しても false が返るだけ)
       void refreshStoredSettings()
       await loadAccounts()
+      // 繋がらないまま起動したときは、MOD の一覧も読めていない(読めないと相棒がたまごのままになる)。
+      // 繋がったら、次の試し直しを待たずに読み直す
+      if (useCharacterStore.getState().packages.length === 0) {
+        void refreshMods()
+      }
       if (useMailStore.getState().accounts.length === 0) {
         openAccountSetup()
       }
@@ -117,7 +122,7 @@ export default function App() {
       connectingRef.current = false
       setConnecting(false)
     }
-  }, [loadAccounts, openAccountSetup])
+  }, [loadAccounts, openAccountSetup, refreshMods])
 
   useEffect(() => {
     void connect()
