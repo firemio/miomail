@@ -1,26 +1,58 @@
 // Muse のスペースの代わりをする試験台(手元で、スペースと同じ形を作って確かめるためのもの)。
-//   - MioMail の HTML を「置いた写し」として持ち、毎回それを枠に入れる(MioMail へは取りに行かない)
-//   - 枠は sandbox="allow-scripts"(allow-same-origin 無し) の srcdoc
-//   - 枠からの cmd を、サーバー側(このプロセス)が MioMail の /__miomail/invoke へ中継する
-// 再現しないもの: 親ページの CSP の引き継ぎ、スペースのトンネル、スマホの環境、中継による起動
-// (繋がらないときに返す文面だけ本物の中継と同じにしてある。MioMail は手で起動する)。
+// スペースに組み込むコードそのもの(site/public/muse-kit/ の miomail-host.ts と miomail-relay.ts)を
+// 動かす。試験台が書くのは、Muse が書く「つなぐ所」(部品の URL の表・サーバーアクションの呼び方)だけ。
+//   - MioMail の HTML を「置いた写し」として持ち、200,000 バイト以下の部品に切って配る
+//     (開くたびに MioMail へ取りに行かない)
+//   - MioMail を入れる枠を sandbox(allow-scripts だけ)にする。スペースと同じく、枠の中の画面には
+//     自分のオリジンが無い(本物では親ページごと sandbox の中にある。ここでは枠だけ。内蔵ブラウザーは
+//     オリジンの無いページからの fetch を止めるので、親ページは普通のページにしてある)
+//   - 枠からの cmd を、このプロセスが miomail-relay で MioMail の /__miomail/invoke へ渡す
+// 再現しないもの: スペースのトンネル、スマホの環境、Muse の束の作り方。
 //
 // 使い方:
 //   1. npm run tauri -- build --no-bundle
 //   2. MIOMAIL_DB=<一時ファイル> で  miomail --serve --port 7412 --single-file --no-token
 //      (アカウントは足さない。Windows では資格情報が本物の保存先へ入る)
 //   3. node scripts/space-harness.mjs 7411 7412
-//   4. curl -X POST http://127.0.0.1:7411/take-snapshot   … いまの HTML を写しとして取る
-//   5. http://127.0.0.1:7411/ を開く。外側のページで window.__log(中継の記録)と
-//      await window.probe()(枠の中のテーマ・言語・案内・相棒の位置)が読める
+//      中継に起動も試させるときは MIOMAIL_START_SCRIPT=<起動する sh> を付ける
+//   4. curl -X POST http://127.0.0.1:7411/take-snapshot   … いまの HTML を写しとして取り、部品に切る
+//   5. http://127.0.0.1:7411/ を開く。ページで window.__log(中継の記録)、window.__status()
+//      (起動中の表示)、await window.probe()(枠の中のテーマ・言語・案内・相棒の位置)が読める
+//        /?csp=1            親ページに nonce 付きの CSP を掛ける(PC の Muse と同じ。無しがスマホと同じ)
+//        /?fail=part-01.bin&times=2   その部品を、初めの2回だけ失敗させる(times=99 で失敗し続ける)
 // 表示されていないブラウザーの枠では描画が止まり、resize や media query の変化が届かない。
 // 状態を読む前にスクリーンショットを1枚撮ると進む。
 import http from 'node:http'
+import { randomBytes } from 'node:crypto'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { transformSync } from 'esbuild'
 
 const [harnessPort, miomailPort] = process.argv.slice(2).map(Number)
 const MIOMAIL = `http://127.0.0.1:${miomailPort}`
-let snapshot = null // Buffer
+const KIT = join(dirname(fileURLToPath(import.meta.url)), '..', 'site', 'public', 'muse-kit')
+const PART_BYTES = 200_000
+
+// 中継は、スペースのサーバーアクションと同じく Node の中で動かす
+process.env.MIOMAIL_PORT = String(miomailPort)
+const relayJs = transformSync(readFileSync(join(KIT, 'miomail-relay.ts'), 'utf8'), { loader: 'ts', format: 'esm' }).code
+const relayFile = join(mkdtempSync(join(tmpdir(), 'miomail-harness-')), 'miomail-relay.mjs')
+writeFileSync(relayFile, relayJs)
+const { miomailInvoke } = await import(pathToFileURL(relayFile).href)
+
+// 親ページのコードは、束に入った形(1本のスクリプト)にして差し込む
+const hostJs = transformSync(readFileSync(join(KIT, 'miomail-host.ts'), 'utf8'), {
+  loader: 'ts',
+  format: 'iife',
+  globalName: 'MioMailKit',
+}).code
+
+let parts = [] // { name, bytes: Buffer }
+let manifest = null
 let snapshotTakenAt = null
+const failures = new Map() // 部品の名前 → あと何回失敗させるか
 
 // 枠の中を外から読むための、試験専用の口。MioMail 自身の nonce を付けて差し込む
 // (HTML のほかの部分は変えない)。本番のスペースには無い。
@@ -32,6 +64,8 @@ addEventListener('message', function (event) {
   var companion = document.querySelector('[data-testid="companion-overlay"]')
   var dialog = document.querySelector('[role="dialog"]')
   var aside = document.querySelector('aside')
+  var storage = 'ok'
+  try { void localStorage.length } catch (e) { storage = e.name }
   parent.postMessage({
     probe: 1,
     id: d.id,
@@ -42,10 +76,15 @@ addEventListener('message', function (event) {
     bannerProgress: banner && banner.querySelector('[role="progressbar"]') ? Number(banner.querySelector('[role="progressbar"]').getAttribute('aria-valuenow')) : null,
     bannerButtons: banner ? banner.querySelectorAll('button').length : null,
     companion: companion ? [companion.style.left, companion.style.top, companion.dataset.mascot] : null,
+    // 相棒が何で描かれているか("egg" はたまご。MOD が読めていないと、育っていてもたまごになる)
+    companionRenderer: companion && companion.querySelector('[data-character-renderer]') ? companion.querySelector('[data-character-renderer]').dataset.characterRenderer : null,
+    companionMod: companion && companion.querySelector('[data-character-mod]') ? companion.querySelector('[data-character-mod]').dataset.characterMod : null,
     dialog: dialog ? (dialog.getAttribute('aria-label') || dialog.innerText.slice(0, 60)) : null,
     sidebar: aside ? aside.innerText.replace(/\\s+/g, ' ').slice(0, 200) : null,
     bodyText: document.body.innerText.replace(/\\s+/g, ' ').slice(0, 300),
     width: innerWidth,
+    origin: self.origin,
+    storage: storage,
     overflowing: Array.prototype.filter.call(document.querySelectorAll('body *'), function (e) {
       var r = e.getBoundingClientRect(); return r.width > 0 && r.right > innerWidth + 1
     }).length,
@@ -62,61 +101,53 @@ function withProbe(html) {
   return html.slice(0, at) + `<script nonce="${found[1]}">${PROBE}</script>` + html.slice(at)
 }
 
-const OUTER = `<!doctype html>
-<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MioMail 試験台</title>
-<style>html,body{margin:0;height:100%;font:12px sans-serif}#bar{height:22px;line-height:22px;padding:0 8px;background:#222;color:#eee;white-space:nowrap;overflow:hidden}iframe{border:0;display:block;width:100%;height:calc(100% - 22px)}</style>
-</head><body><div id="bar">起動中</div>
-<script>
-const bar = document.getElementById('bar')
-window.__log = []        // [ms, cmd, 'ok'|'err:...', value?]
+// Muse が書く「つなぐ所」に当たる部分。部品の取り方と、サーバーアクションの呼び方だけ
+const GLUE = `
+// 試験台だけの細工: miomail-host が作る枠に sandbox を付ける(本物では、親ページごと sandbox の中にある)
+const realCreate = document.createElement.bind(document)
+document.createElement = (tag, ...rest) => {
+  const element = realCreate(tag, ...rest)
+  if (String(tag).toLowerCase() === 'iframe') element.setAttribute('sandbox', 'allow-scripts')
+  return element
+}
+window.__log = []        // [ms, cmd, 'ok' | 'err:...']
 window.__t0 = performance.now()
 const stamp = () => Math.round(performance.now() - window.__t0)
-let frame = null
+window.__status = () => { const s = document.querySelector('[role="status"]'); return s ? s.textContent : null }
 let probeId = 0
 const probes = new Map()
 window.probe = () => new Promise((resolve) => {
+  const frame = document.querySelector('iframe')
+  if (!frame) { resolve({ noFrame: true }); return }
   const id = ++probeId
   probes.set(id, resolve)
   frame.contentWindow.postMessage({ probe: 1, id }, '*')
   setTimeout(() => { if (probes.delete(id)) resolve({ timeout: true }) }, 3000)
 })
-addEventListener('message', async (event) => {
-  if (!frame || event.source !== frame.contentWindow) return
+addEventListener('message', (event) => {
   const d = event.data
-  if (d && d.probe === 1) { const r = probes.get(d.id); if (r) { probes.delete(d.id); r(d) } return }
-  if (!d || d.miomail !== 1) return
-  if (d.hello) { frame.contentWindow.postMessage({ miomail: 1, ready: 1 }, '*'); return }
-  if (!d.cmd) return
-  const started = stamp()
-  const note = d.cmd === '__settings_set' ? [d.args.key, String(d.args.value).slice(0, 70)] : undefined
-  try {
-    const response = await Promise.race([
-      fetch('/invoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd: d.cmd, args: d.args }) }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('時間切れ(10秒)')), 10000)),
-    ])
-    const text = await response.text()
-    let reply
-    try { reply = JSON.parse(text) } catch { throw new Error('JSON でない応答: ' + text.slice(0, 80)) }
-    if (reply && reply.relayError) throw new Error(reply.relayError)
-    window.__log.push([started, d.cmd, reply.ok ? 'ok' : 'app-error:' + reply.error, note])
-    frame.contentWindow.postMessage({ miomail: 1, id: d.id, reply }, '*')
-  } catch (error) {
-    window.__log.push([started, d.cmd, 'err:' + error.message, note])
-    frame.contentWindow.postMessage({ miomail: 1, id: d.id, error: String(error.message) }, '*')
-  }
-  const fails = window.__log.filter((e) => e[2].startsWith('err')).length
-  bar.textContent = '中継 ' + window.__log.length + ' 件 / 失敗 ' + fails + ' 件'
+  if (d && d.probe === 1) { const r = probes.get(d.id); if (r) { probes.delete(d.id); r(d) } }
 })
 ;(async () => {
-  // 置いた写しを取る(MioMail へは行かない)
-  const html = await (await fetch('/snapshot.html')).text()
-  frame = document.createElement('iframe')
-  frame.setAttribute('sandbox', 'allow-scripts')
-  frame.srcdoc = html
-  document.body.appendChild(frame)
-  bar.textContent = '写し ' + html.length + ' 字を枠に入れた'
+  const manifest = await (await fetch('/manifest.json')).json()
+  window.__host = MioMailKit.mountMioMail({
+    manifest,
+    partUrls: Object.fromEntries(manifest.parts.map((part) => [part.name, '/parts/' + part.name])),
+    invoke: async (cmd, args) => (await fetch('/invoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd, args }) })).json(),
+    onRelay: (entry) => window.__log.push([stamp(), entry.cmd, entry.error === null ? 'ok' : 'err:' + entry.error, entry.ms]),
+  })
 })()
-</script></body></html>`
+`
+
+function outer(nonce) {
+  const attr = nonce ? ` nonce="${nonce}"` : ''
+  return `<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MioMail 試験台</title>
+</head><body>
+<script${attr}>${hostJs}</script>
+<script${attr}>${GLUE}</script>
+</body></html>`
+}
 
 function readBody(request) {
   return new Promise((resolve) => {
@@ -126,39 +157,65 @@ function readBody(request) {
   })
 }
 
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type', 'Cache-Control': 'no-store' }
+
 const server = http.createServer(async (request, response) => {
   try {
-    if (request.method === 'GET' && request.url === '/') {
-      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
-      response.end(OUTER)
-    } else if (request.method === 'GET' && request.url === '/snapshot.html') {
-      if (!snapshot) { response.writeHead(503); response.end('no snapshot'); return }
-      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
-      response.end(withProbe(snapshot.toString('utf8')))
-    } else if (request.method === 'POST' && request.url === '/take-snapshot') {
+    const url = new URL(request.url, 'http://127.0.0.1')
+    if (request.method === 'OPTIONS') {
+      response.writeHead(204, CORS)
+      response.end()
+    } else if (request.method === 'GET' && url.pathname === '/') {
+      const nonce = url.searchParams.get('csp') ? randomBytes(16).toString('hex') : ''
+      failures.clear()
+      if (url.searchParams.get('fail')) failures.set(url.searchParams.get('fail'), Number(url.searchParams.get('times') || 1))
+      const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }
+      // 枠の文書は親ページの CSP を引き継ぐ。nonce が合わないスクリプトは1行も動かない
+      if (nonce) headers['Content-Security-Policy'] = `script-src 'nonce-${nonce}'`
+      response.writeHead(200, headers)
+      response.end(outer(nonce))
+    } else if (request.method === 'GET' && url.pathname === '/manifest.json') {
+      if (!manifest) { response.writeHead(503, CORS); response.end('no snapshot'); return }
+      response.writeHead(200, { ...CORS, 'Content-Type': 'application/json' })
+      response.end(JSON.stringify(manifest))
+    } else if (request.method === 'GET' && url.pathname.startsWith('/parts/')) {
+      const name = url.pathname.slice('/parts/'.length)
+      const part = parts.find((p) => p.name === name)
+      const left = failures.get(name) || 0
+      if (left > 0) {
+        failures.set(name, left - 1)
+        response.writeHead(500, CORS)
+        response.end('試験台がわざと失敗させた')
+      } else if (!part) {
+        response.writeHead(404, CORS)
+        response.end('not found')
+      } else {
+        response.writeHead(200, { ...CORS, 'Content-Type': 'application/octet-stream' })
+        response.end(part.bytes)
+      }
+    } else if (request.method === 'POST' && url.pathname === '/take-snapshot') {
       const r = await fetch(MIOMAIL + '/')
-      snapshot = Buffer.from(await r.arrayBuffer())
+      const html = Buffer.from(withProbe(Buffer.from(await r.arrayBuffer()).toString('utf8')), 'utf8')
+      parts = []
+      for (let at = 0; at < html.length; at += PART_BYTES) {
+        parts.push({ name: `part-${String(parts.length).padStart(2, '0')}.bin`, bytes: html.subarray(at, at + PART_BYTES) })
+      }
+      manifest = { totalBytes: html.length, parts: parts.map((p) => ({ name: p.name, bytes: p.bytes.length })) }
       snapshotTakenAt = new Date().toISOString()
       response.writeHead(200, { 'Content-Type': 'application/json' })
-      response.end(JSON.stringify({ bytes: snapshot.length, takenAt: snapshotTakenAt }))
-    } else if (request.method === 'POST' && request.url === '/invoke') {
-      const body = await readBody(request)
-      try {
-        const r = await fetch(MIOMAIL + '/__miomail/invoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })
-        const text = await r.text()
-        response.writeHead(200, { 'Content-Type': 'application/json' })
-        response.end(text)
-      } catch (error) {
-        response.writeHead(200, { 'Content-Type': 'application/json' })
-        // 文面は本物の中継と同じ形(site/src/museSetup.tsx の手順4)。画面はこの出だしを見て
-        // 「起動しています」と出す
-        response.end(JSON.stringify({ relayError: 'MioMail を起動し直しています。少し待つと自動でつながります。(接続エラー: ' + (error.cause?.code || error.message) + ' 127.0.0.1:' + miomailPort + ')' }))
-      }
+      response.end(JSON.stringify({ bytes: html.length, parts: parts.length, takenAt: snapshotTakenAt }))
+    } else if (request.method === 'POST' && url.pathname === '/invoke') {
+      const { cmd, args } = JSON.parse((await readBody(request)).toString('utf8'))
+      const result = await miomailInvoke(cmd, args)
+      response.writeHead(200, { ...CORS, 'Content-Type': 'application/json' })
+      response.end(JSON.stringify(result))
     } else {
-      response.writeHead(404); response.end('not found')
+      response.writeHead(404, CORS)
+      response.end('not found')
     }
   } catch (error) {
-    response.writeHead(500); response.end(String(error))
+    response.writeHead(500, CORS)
+    response.end(String(error))
   }
 })
 server.listen(harnessPort, '127.0.0.1', () => console.log('harness on http://127.0.0.1:' + harnessPort + ' -> ' + MIOMAIL))

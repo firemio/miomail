@@ -1,0 +1,4 @@
+# シェルのスクリプトと Muse 向けの材料は、Windows で取り出しても改行を LF のままにする
+# (CRLF になると、仮想マシンの sh で動かない)
+*.sh text eol=lf
+site/public/** text eol=lf
