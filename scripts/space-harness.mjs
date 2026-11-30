@@ -65,6 +65,8 @@ addEventListener('message', function (event) {
   if (!d || d.probe !== 1) return
   var banner = document.querySelector('[data-testid="connection-banner"]')
   var companion = document.querySelector('[data-testid="companion-overlay"]')
+  var scene = document.querySelector('.courier-scene')
+  var walker = document.querySelector('.courier-walker')
   var dialog = document.querySelector('[role="dialog"]')
   var aside = document.querySelector('aside')
   var storage = 'ok'
@@ -96,6 +98,13 @@ addEventListener('message', function (event) {
     companion: companion ? [companion.style.left, companion.style.top, companion.dataset.mascot] : null,
     // 相棒のまわりに出ている字(なかよし度の数字など)
     companionText: companion ? companion.innerText.replace(/\\s+/g, ' ').trim().slice(0, 80) : null,
+    // 相棒がいま見えている場所(歩いている途中は、行き先ではなく途中の場所)と、歩いているか
+    companionAt: companion ? [Math.round(companion.getBoundingClientRect().left), Math.round(companion.getBoundingClientRect().top)] : null,
+    companionWandering: companion ? (companion.dataset.wandering || null) : null,
+    // 配達の演出が出ているか: [送信か受信か, 配達員, 配達員のいま見えている場所]
+    delivery: scene ? [scene.dataset.deliveryKind, scene.dataset.courierMascot, walker ? Math.round(walker.getBoundingClientRect().left) : null, walker ? Math.round(walker.getBoundingClientRect().top) : null] : null,
+    // 受信で配達員が立つ場所(相棒の左隣に切り替えたときだけ値が入る。空なら右隣)
+    deliveryMeetX: scene ? (scene.style.getPropertyValue('--courier-meet-x') || '') : null,
     // 相棒が何で描かれているか("egg" はたまご。MOD が読めていないと、育っていてもたまごになる)
     companionRenderer: companion && companion.querySelector('[data-character-renderer]') ? companion.querySelector('[data-character-renderer]').dataset.characterRenderer : null,
     companionMod: companion && companion.querySelector('[data-character-mod]') ? companion.querySelector('[data-character-mod]').dataset.characterMod : null,
