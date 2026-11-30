@@ -42,6 +42,8 @@ export interface MascotSummonEvent {
   reason: 'unread' | 'new-mail' | 'sent'
   message: string
   intensity: 'soft' | 'burst' | 'launch'
+  /** 動作デモの再生。演出だけで、ごほうび(なかよし度・お世話)は付けない。 */
+  demo?: boolean
 }
 
 interface MascotSnapshot {
@@ -65,7 +67,8 @@ interface MascotStore extends MascotSnapshot {
   refreshMascotState: () => void
   pulseUnreadAttention: (unreadCount: number) => void
   notifyIncomingMail: (from: string, subject: string) => void
-  notifySentMail: (to: string, subject: string) => void
+  /** `demo` は動作デモの再生(演出だけで、ポストのごほうびを付けない)。 */
+  notifySentMail: (to: string, subject: string, demo?: boolean) => void
   dismissEvolutionEvent: () => void
   dismissSummonEvent: () => void
   debugSetPhase: (phase: MascotPhase) => void
@@ -506,13 +509,14 @@ export const useMascotStore = create<MascotStore>((set) => ({
       },
     })),
 
-  notifySentMail: (to, subject) =>
+  notifySentMail: (to, subject, demo = false) =>
     set(() => ({
       summonEvent: {
         at: Date.now(),
         reason: 'sent',
           intensity: 'launch',
         message: t('{to} に「{subject}」を送ったよ。', { to: to || t('宛先未設定'), subject: subject || t('件名なし') }),
+        demo,
       },
     })),
 

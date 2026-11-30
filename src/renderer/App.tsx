@@ -193,17 +193,22 @@ export default function App() {
       const payload = (event as CustomEvent<DemoMailEvent>).detail
       if (!payload) return
 
+      // 本物のバックエンドでのデモ(folderId が null)は、演出だけを再生する。メールを作らず、
+      // なかよし度も変えない(足すと、デモを1回押しただけでたまごがかえってしまう)
+      const rehearsal = payload.folderId === null
+
       if (payload.type === 'received') {
         notifyIncomingMail(payload.message.from_address, payload.message.subject)
-        gainBond(1)
+        if (!rehearsal) gainBond(1)
       }
 
       if (payload.type === 'sent') {
-        notifySentMail(payload.message.to_addresses, payload.message.subject)
-        gainBond(1)
+        notifySentMail(payload.message.to_addresses, payload.message.subject, rehearsal)
+        if (!rehearsal) gainBond(1)
       }
 
-      await handleIncomingMail(payload.folderId)
+      // デモのメールを足したとき(プレビュー用のモック)だけ、一覧を読み直す
+      if (payload.folderId !== null) await handleIncomingMail(payload.folderId)
     }
 
     window.addEventListener('miomail:demo', listener as EventListener)

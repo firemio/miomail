@@ -259,7 +259,7 @@
   "開始状態を適用": "Terapkan tahap awal",
   "成長演出を再生": "Putar animasi pertumbuhan",
   "動作デモ": "Demo",
-  "設定を閉じて、送受信と配達演出を再生します。": "Tutup pengaturan dan jalankan demo kirim, terima, dan pengantaran.",
+  "設定を閉じて、送受信のときの配達演出を再生します。本物のメールは送受信しません。": "Tutup pengaturan dan putar animasi pengantaran saat kirim dan terima. Tidak ada email sungguhan yang dikirim atau diterima.",
   "受信中…": "Menerima…",
   "デモ受信": "Demo terima",
   "送信中…": "Mengirim…",

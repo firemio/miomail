@@ -1354,6 +1354,10 @@ body[data-theme='amber-command'] [class*='bg-[#d96f5d]'] {
 
 .courier-scene-received {
   --walk-duration: 5.6s;
+  /* 配達員が立つ場所(相棒の右隣)と、封筒を渡す向き(-1 = 左へ)。右に入りきらない画面
+     (スマホ幅など)では、CourierDeliveryOverlay が左隣・右向きに切り替える */
+  --courier-meet-x: calc(var(--companion-start-x) + 108px);
+  --courier-reach: -1;
 }
 
 /* 郵便ポスト */
@@ -1435,13 +1439,13 @@ body[data-theme='amber-command'] [class*='bg-[#d96f5d]'] {
     transform: translateX(calc(100vw + 70px));
   }
   38%, 58% {
-    transform: translate3d(calc(var(--companion-start-x) + 108px), var(--companion-start-y), 0);
+    transform: translate3d(var(--courier-meet-x), var(--companion-start-y), 0);
   }
   62% {
-    transform: translate3d(calc(var(--companion-start-x) + 98px), calc(var(--companion-start-y) - 12px), 0);
+    transform: translate3d(calc(var(--courier-meet-x) + var(--courier-reach) * 10px), calc(var(--companion-start-y) - 12px), 0);
   }
   66% {
-    transform: translate3d(calc(var(--companion-start-x) + 108px), var(--companion-start-y), 0);
+    transform: translate3d(var(--courier-meet-x), var(--companion-start-y), 0);
   }
   100% {
     transform: translateX(calc(100vw + 70px));
@@ -1534,11 +1538,11 @@ body[data-theme='amber-command'] [class*='bg-[#d96f5d]'] {
     opacity: 1;
   }
   50% {
-    transform: translate(-104px, -18px) scale(0.72) rotate(-10deg);
+    transform: translate(calc(var(--courier-reach) * 104px), -18px) scale(0.72) rotate(calc(var(--courier-reach) * 10deg));
     opacity: 1;
   }
   56%, 100% {
-    transform: translate(-116px, -22px) scale(0.58) rotate(-14deg);
+    transform: translate(calc(var(--courier-reach) * 116px), -22px) scale(0.58) rotate(calc(var(--courier-reach) * 14deg));
     opacity: 0;
   }
 }

@@ -18,6 +18,7 @@ import type {
 } from '../types'
 import type { CharacterModInstallResult, CharacterModScanResult } from '../characters/types'
 import { bridgeInvoke, isBridgeRuntime } from './bridge'
+import { t } from './i18n'
 import { mockApi } from './mockApi'
 
 /** 本物のバックエンドがいるか。デスクトップ版(Tauri)と Web ブリッジの両方で true。
@@ -30,6 +31,29 @@ export const isTauriRuntime =
 /** コマンドの送り先。デスクトップ版は Tauri の IPC、Web ブリッジは HTTP。 */
 type InvokeFn = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>
 const invoke: InvokeFn = isBridgeRuntime ? bridgeInvoke : (tauriInvoke as InvokeFn)
+
+/**
+ * 本物のバックエンドでの「動作デモ」。メールは作らない(利用者の受信トレイに偽のメールを
+ * 足したり、本当に送ったりしない)。相棒の演出だけを、本物の送受信のときと同じ道筋
+ * (App の `miomail:demo` の受け口)で流す。
+ *
+ * v2.1.30 までは何もしない空の関数で、ボタンを押しても設定が閉じるだけだった
+ * (プレビュー用のモックにだけ中身があった)。
+ */
+function playDemoDelivery(type: DemoMailEvent['type']): DemoMailEvent {
+  const payload: DemoMailEvent = {
+    type,
+    folderId: null,
+    message: {
+      from_address: 'MioMail',
+      to_addresses: 'MioMail',
+      subject: type === 'received' ? t('デモ受信') : t('デモ送信'),
+    },
+    unread_count: 0,
+  }
+  window.dispatchEvent(new CustomEvent('miomail:demo', { detail: payload }))
+  return payload
+}
 
 const accountApi = isTauriRuntime
   ? {
@@ -67,8 +91,11 @@ const mailApi = isTauriRuntime
         invoke('mail_search', { accountId, query }),
       semanticSearch: (accountId: number, query: string): Promise<Message[]> =>
         invoke('mail_semantic_search', { accountId, query }),
-      demoReceive: async (): Promise<DemoMailEvent | null> => null,
-      demoSend: async (): Promise<{ to: string; subject: string } | null> => null,
+      demoReceive: async (): Promise<DemoMailEvent | null> => playDemoDelivery('received'),
+      demoSend: async (): Promise<{ to: string; subject: string } | null> => {
+        const { message } = playDemoDelivery('sent')
+        return { to: message.to_addresses, subject: message.subject }
+      },
     }
   : mockApi.mail
 

@@ -17,6 +17,10 @@ interface WalkState {
   outboundDurationMs: number
   returnEasing: string
   postNeed: MascotNeed
+  /** ポストでごほうびを付けるか。動作デモの再生では付けない。 */
+  rewards: boolean
+  /** 受信で、配達員が相棒の左隣に立つか(右隣に入りきらないとき)。 */
+  meetsOnLeft: boolean
 }
 
 export interface SentDeliveryHandoff {
@@ -28,6 +32,14 @@ export interface SentDeliveryHandoff {
 interface CourierDeliveryOverlayProps {
   onSentDeliveryChange: (delivery: SentDeliveryHandoff | null) => void
 }
+
+/** 受信で、配達員が相棒の居場所から横へどれだけ離れて立つか。 */
+const COURIER_MEET_OFFSET = 108
+/** 配達員の箱の幅(`.courier-walker`)。 */
+const COURIER_WIDTH = 120
+
+/** 受信の演出の長さ。配達員が相棒の居場所まで来て、渡して、帰るまで。 */
+export const RECEIVED_DELIVERY_MS = 5600
 
 const RECEIVING_COURIER: Record<MascotId, MascotId> = {
   makko: 'posty',
@@ -78,11 +90,17 @@ export function CourierDeliveryOverlay({ onSentDeliveryChange }: CourierDelivery
       start,
       end,
       courierMascotId,
-      durationMs: reducedMotion ? 0 : summonEvent.reason === 'sent' ? sentTiming.totalMs : 5600,
+      durationMs: reducedMotion ? 0 : summonEvent.reason === 'sent' ? sentTiming.totalMs : RECEIVED_DELIVERY_MS,
       returnDurationMs: reducedMotion ? 0 : sentTiming.returnMs,
       outboundDurationMs: reducedMotion ? 0 : sentTiming.outboundMs,
       returnEasing: sentTiming.easing,
       postNeed: POST_VARIANTS[Math.abs(summonEvent.at) % POST_VARIANTS.length].need,
+      rewards: !summonEvent.demo,
+      // 配達員は相棒の右隣に立って渡す。右に入りきらないとき(スマホ幅では、相棒の最初の居場所が
+      // もうこれに当たる)は、画面の外に立って何も見えなかった。左隣に立つ
+      meetsOnLeft:
+        start.x + COURIER_MEET_OFFSET + COURIER_WIDTH > window.innerWidth &&
+        start.x - COURIER_MEET_OFFSET >= 0,
     }
     setWalk(nextWalk)
     onSentDeliveryChange(nextWalk.kind === 'sent'
@@ -98,7 +116,7 @@ export function CourierDeliveryOverlay({ onSentDeliveryChange }: CourierDelivery
         onSentDeliveryChange({ key: walk.key, destination: walk.end, status: 'arrived' })
       }
     }, walk.durationMs)
-    const rewardTimer = walk.kind === 'sent'
+    const rewardTimer = walk.kind === 'sent' && walk.rewards
       ? window.setTimeout(() => rewardPostDelivery(walk.postNeed), walk.outboundDurationMs)
       : null
     return () => {
@@ -135,6 +153,9 @@ export function CourierDeliveryOverlay({ onSentDeliveryChange }: CourierDelivery
           '--sent-return-delay': `${walk.outboundDurationMs}ms`,
           '--sent-return-easing': walk.returnEasing,
           '--walk-duration': `${walk.durationMs}ms`,
+          ...(walk.kind === 'received' && walk.meetsOnLeft
+            ? { '--courier-meet-x': `${walk.start.x - COURIER_MEET_OFFSET}px`, '--courier-reach': 1 }
+            : {}),
         } as React.CSSProperties}
       >
         {/* 受信は自宅メールボックス、送信は配送ルートのゲート */}

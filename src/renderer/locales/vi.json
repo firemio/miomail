@@ -259,7 +259,7 @@
   "開始状態を適用": "Áp dụng giai đoạn đầu",
   "成長演出を再生": "Phát hiệu ứng phát triển",
   "動作デモ": "Bản demo",
-  "設定を閉じて、送受信と配達演出を再生します。": "Đóng cài đặt và chạy demo gửi, nhận, giao thư.",
+  "設定を閉じて、送受信のときの配達演出を再生します。本物のメールは送受信しません。": "Đóng cài đặt và phát hiệu ứng giao thư khi gửi và nhận. Không gửi hay nhận thư thật.",
   "受信中…": "Đang nhận…",
   "デモ受信": "Demo nhận thư",
   "送信中…": "Đang gửi…",

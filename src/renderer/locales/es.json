@@ -259,7 +259,7 @@
   "開始状態を適用": "Aplicar etapa inicial",
   "成長演出を再生": "Reproducir crecimiento",
   "動作デモ": "Demos",
-  "設定を閉じて、送受信と配達演出を再生します。": "Cierra ajustes y muestra envío, recepción y entrega.",
+  "設定を閉じて、送受信のときの配達演出を再生します。本物のメールは送受信しません。": "Cierra ajustes y reproduce la animación de entrega del envío y la recepción. No se envía ni recibe correo real.",
   "受信中…": "Recibiendo…",
   "デモ受信": "Recibir demo",
   "送信中…": "Enviando…",

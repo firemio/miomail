@@ -129,8 +129,9 @@ export interface NewMailEvent {
 
 export interface DemoMailEvent {
   type: 'received' | 'sent'
-  folderId: number
-  message: Message
+  /** デモのメールを足したフォルダー。本物のバックエンドでは null(メールは作らず、相棒の演出だけ)。 */
+  folderId: number | null
+  message: Pick<Message, 'from_address' | 'to_addresses' | 'subject'>
   unread_count: number
 }
 

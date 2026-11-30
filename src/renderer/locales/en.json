@@ -259,7 +259,7 @@
   "開始状態を適用": "Apply starting stage",
   "成長演出を再生": "Play growth animation",
   "動作デモ": "Demos",
-  "設定を閉じて、送受信と配達演出を再生します。": "Close settings and preview sending, receiving, and delivery animations.",
+  "設定を閉じて、送受信のときの配達演出を再生します。本物のメールは送受信しません。": "Close settings and play the delivery animations for sending and receiving. No real mail is sent or received.",
   "受信中…": "Receiving…",
   "デモ受信": "Receive demo mail",
   "送信中…": "Sending…",

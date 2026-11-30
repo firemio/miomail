@@ -381,7 +381,7 @@ export function SettingsModal() {
               </section>
 
               <section className="rounded-[28px] border border-white/80 bg-white/65 p-5">
-                <div className="flex items-start justify-between gap-5"><div><p className="text-[10px] font-semibold tracking-[0.18em] text-sumi-text-muted">ANIMATION LAB</p><h3 className="mt-1 text-lg font-semibold text-sumi-text">{t("動作デモ")}</h3><p className="mt-1 text-xs text-sumi-text-muted">{t("設定を閉じて、送受信と配達演出を再生します。")}</p></div><Sparkles size={22} className="text-sumi-accent" /></div>
+                <div className="flex items-start justify-between gap-5"><div><p className="text-[10px] font-semibold tracking-[0.18em] text-sumi-text-muted">ANIMATION LAB</p><h3 className="mt-1 text-lg font-semibold text-sumi-text">{t("動作デモ")}</h3><p className="mt-1 text-xs text-sumi-text-muted">{t("設定を閉じて、送受信のときの配達演出を再生します。本物のメールは送受信しません。")}</p></div><Sparkles size={22} className="text-sumi-accent" /></div>
                 <div className="mt-4 flex flex-wrap gap-2"><button disabled={demoBusy !== null} onClick={() => void runDemo('receive')} className="rounded-full border border-sumi-border bg-white/80 px-4 py-2.5 text-xs font-semibold text-sumi-text disabled:opacity-50">{demoBusy === 'receive' ? t("受信中…") : t("デモ受信")}</button><button disabled={demoBusy !== null} onClick={() => void runDemo('send')} className="rounded-full border border-sumi-border bg-white/80 px-4 py-2.5 text-xs font-semibold text-sumi-text disabled:opacity-50">{demoBusy === 'send' ? t("送信中…") : t("デモ送信")}</button></div>
               </section>
 
