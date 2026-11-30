@@ -13,11 +13,39 @@ import {
   useMascotStore,
 } from '../../stores/mascotStore'
 import { useUIStore } from '../../stores/uiStore'
-import { blocksSmallControl, clampCompanionPosition, findFreeCompanionPosition, getCompanionTravelRule, isCompanionPositionKey, loadCompanionPosition, NARROW_COMPANION_SIZE, randomCompanionPosition, saveCompanionPosition, type CompanionPosition } from '../../lib/companionPosition'
-import type { SentDeliveryHandoff } from './CourierDeliveryOverlay'
+import { blocksSmallControl, clampCompanionPosition, findFreeCompanionPosition, getCompanionTravelRule, isCompanionPositionKey, loadCompanionPosition, NARROW_COMPANION_SIZE, nearbyCompanionPosition, randomCompanionPosition, saveCompanionPosition, type CompanionPosition } from '../../lib/companionPosition'
+import { RECEIVED_DELIVERY_MS, type SentDeliveryHandoff } from './CourierDeliveryOverlay'
 import { MascotRenderer } from '../characters/MascotRenderer'
 import { useIsNarrowLayout } from '../../lib/useNarrowLayout'
 import { onStorageHydrated } from '../../lib/safeStorage'
+import { storedSettingsAreFresh } from '../../lib/bridge'
+
+/**
+ * 待機中のうろうろ。歩き終えてから次に歩き出すまで、この間だけ休む(その間にしぐさも出る)。
+ *
+ * v2.1.30 までは「20〜40秒おきに、1割の確率で歩く」で、ならすと5分に1回ほどしか
+ * 歩かなかった。待っている間は止まっているように見えた。
+ */
+const WANDER_REST_MIN_MS = 4_000
+const WANDER_REST_MAX_MS = 10_000
+/**
+ * 1カラム表示(スマホ幅)での休み。スマホでは開いている時間が短いことが多いので、
+ * 広い画面より頻繁に歩く(利用者の希望。2026-11-30)。
+ */
+const NARROW_WANDER_REST_MIN_MS = 2_000
+const NARROW_WANDER_REST_MAX_MS = 5_000
+/** 1カラム表示で、相棒が画面に出てから最初に歩き出すまで。開いてすぐに歩く所を見せる。 */
+const NARROW_FIRST_WANDER_MS = 1_200
+/** 歩き出せなかったとき(しぐさの途中・詳細を開いている間など)に、次に試すまでの間。 */
+const WANDER_RETRY_MS = 1_500
+/** うろうろのうち、近くではなく画面のどこかまで遠出する割合。 */
+const LONG_WALK_CHANCE = 0.25
+
+function wanderRestMs(narrow: boolean): number {
+  const min = narrow ? NARROW_WANDER_REST_MIN_MS : WANDER_REST_MIN_MS
+  const max = narrow ? NARROW_WANDER_REST_MAX_MS : WANDER_REST_MAX_MS
+  return min + Math.random() * (max - min)
+}
 
 interface CompanionOverlayProps {
   sentDelivery: SentDeliveryHandoff | null
@@ -39,6 +67,9 @@ export function CompanionOverlay({ sentDelivery, onSentDeliveryHandoffComplete }
   const wanderingRef = useRef(false)
   const poseActiveRef = useRef(false)
   const wanderEndTimerRef = useRef<number | null>(null)
+  /** この時刻までは、その場で待つ(配達員が届けに来ている間)。 */
+  const holdUntilRef = useRef(0)
+  const shownAtRef = useRef(Date.now())
   const { openSettings } = useUIStore()
   const narrow = useIsNarrowLayout()
   const {
@@ -54,6 +85,8 @@ export function CompanionOverlay({ sentDelivery, onSentDeliveryHandoffComplete }
   const bond = bondByMascot[selectedMascotId] ?? 0
   const care = careByMascot[selectedMascotId]
   const phase = getMascotPhase(bond)
+  // たまごの姿で描かれている間は、しぐさが無い(MascotModView と同じ条件。ポスティは卵期もロボの姿)
+  const drawnAsEgg = phase === 'egg' && selectedMascotId !== 'posty'
   const condition = getMascotCondition(care)
   const progress = getMascotProgress(bond)
   const onDelivery = sentDelivery !== null
@@ -125,8 +158,8 @@ export function CompanionOverlay({ sentDelivery, onSentDeliveryHandoffComplete }
     setPosition(saved)
   }), [])
 
-  /** いまの居場所から `next` まで歩く。`hurry` は、どくときの小走り。 */
-  const walkTo = useCallback((next: CompanionPosition, hurry = false) => {
+  /** いまの居場所から `next` まで歩く。`hurry` は、どくときの小走り。歩く時間(ミリ秒)を返す。 */
+  const walkTo = useCallback((next: CompanionPosition, hurry = false): number => {
     const current = positionRef.current
     const distance = Math.hypot(next.x - current.x, next.y - current.y)
     const { maxPixelsPerSecond } = getCompanionTravelRule(selectedMascotId)
@@ -150,6 +183,7 @@ export function CompanionOverlay({ sentDelivery, onSentDeliveryHandoffComplete }
         setWandering(false)
       }, duration + 100)
     }
+    return duration
   }, [reducedMotion, selectedMascotId])
 
   useEffect(() => {
@@ -158,30 +192,67 @@ export function CompanionOverlay({ sentDelivery, onSentDeliveryHandoffComplete }
       return
     }
 
-    const wander = () => {
-      if (open || dragRef.current || onDelivery || wanderingRef.current || poseActiveRef.current) return
-      // 1カラム表示(スマホ幅)でも歩く。行き先は、小さな押す所を隠さない場所から選ぶ
-      const next = narrow
-        ? findFreeCompanionPosition(panelRef.current) ?? randomCompanionPosition()
-        : randomCompanionPosition()
-      walkTo(next)
+    /** 歩き出せたら、歩く時間(ミリ秒)を返す。いまは歩けないなら 0。 */
+    const wander = (): number => {
+      if (
+        document.hidden || open || dragRef.current || onDelivery ||
+        wanderingRef.current || poseActiveRef.current || Date.now() < holdUntilRef.current
+      ) return 0
+      // 置いた写しの古い設定のままの間は歩かない。設定を取り直すと、覚えていた居場所へ
+      // 入れ替わる。その前に歩き出すと、歩いている途中で相棒が飛ぶ
+      if (!storedSettingsAreFresh()) return 0
+      const self = panelRef.current
+      // たいていは近くを行ったり来たりして、ときどき画面のどこかまで遠出する。
+      // どちらの行き先も、小さな押す所を隠さない場所から選ぶ(1カラム表示でも歩く)
+      const nearby = Math.random() < LONG_WALK_CHANCE
+        ? null
+        : nearbyCompanionPosition(positionRef.current, self)
+      return walkTo(nearby ?? findFreeCompanionPosition(self) ?? randomCompanionPosition())
     }
 
     let timer: number
-    const scheduleWanderCheck = () => {
-      const nextCheckMs = 20_000 + Math.random() * 20_000
+    const scheduleWander = (afterMs: number) => {
       timer = window.setTimeout(() => {
-        if (Math.random() < 0.1) wander()
-        scheduleWanderCheck()
-      }, nextCheckMs)
+        const walkMs = wander()
+        // 歩けたら、着いてからひと休みして次へ。しぐさの途中などで歩けなかったら、少し待って試し直す
+        // (もう一度ひと休みぶん待つと、しぐさが続いたときに30秒近く止まったままになった)
+        scheduleWander(walkMs > 0 ? walkMs + wanderRestMs(narrow) : WANDER_RETRY_MS)
+      }, afterMs)
     }
 
-    scheduleWanderCheck()
+    // 1カラム表示では、画面に出てすぐの1回目だけ早く歩き出す
+    const sinceShown = Date.now() - shownAtRef.current
+    scheduleWander(
+      narrow && sinceShown < NARROW_FIRST_WANDER_MS
+        ? NARROW_FIRST_WANDER_MS - sinceShown
+        : wanderRestMs(narrow)
+    )
     return () => {
       window.clearTimeout(timer)
       cancelWander()
     }
   }, [cancelWander, narrow, onDelivery, open, reducedMotion, walkTo])
+
+  // 配達の演出は、相棒のいまの居場所から始まる(送信)・いまの居場所へ届く(受信)。
+  // 歩いている途中で始まったら、その場で止まる。止まらないと、演出がまだ着いていない歩き先で
+  // 始まって、相棒が飛んだり、配達員が誰もいない所へ届けたりする。
+  // 受信のときは、届け終わるまでそこで待つ。
+  // (CourierDeliveryOverlay が居場所を読むのは、このあとの useEffect。だから useLayoutEffect で先に止まる)
+  useLayoutEffect(() => {
+    if (!summonEvent || (summonEvent.reason !== 'sent' && summonEvent.reason !== 'new-mail')) return
+    if (wanderingRef.current) {
+      const rect = panelRef.current?.getBoundingClientRect()
+      cancelWander()
+      if (rect) {
+        const here = clampCompanionPosition({ x: rect.left, y: rect.top })
+        positionRef.current = here
+        setMovementDurationMs(0)
+        setPosition(here)
+        saveCompanionPosition(here)
+      }
+    }
+    if (summonEvent.reason === 'new-mail') holdUntilRef.current = summonEvent.at + RECEIVED_DELIVERY_MS
+  }, [cancelWander, summonEvent])
 
   // 1カラム表示では画面が狭く、相棒がボタンの上に乗ると押せなくなる。
   // 乗っていたら、近くの空いた場所へ自分でどく(画面が切り替わって、足元にボタンが
@@ -189,7 +260,7 @@ export function CompanionOverlay({ sentDelivery, onSentDeliveryHandoffComplete }
   useEffect(() => {
     if (!narrow || open || onDelivery) return
     const stepAside = () => {
-      if (document.hidden || dragRef.current || wanderingRef.current) return
+      if (document.hidden || dragRef.current || wanderingRef.current || Date.now() < holdUntilRef.current) return
       const self = panelRef.current
       if (!blocksSmallControl(positionRef.current, self)) return
       const free = findFreeCompanionPosition(self, positionRef.current)
@@ -200,7 +271,8 @@ export function CompanionOverlay({ sentDelivery, onSentDeliveryHandoffComplete }
   }, [narrow, onDelivery, open, walkTo])
 
   useEffect(() => {
-    if (reducedMotion) {
+    // たまごにはしぐさが無い。出したつもりで待つと、何も動かないまま、その間の歩きまで止めてしまう
+    if (reducedMotion || drawnAsEgg) {
       setPose(0)
       poseActiveRef.current = false
       return
@@ -236,7 +308,7 @@ export function CompanionOverlay({ sentDelivery, onSentDeliveryHandoffComplete }
       if (returnTimer) window.clearTimeout(returnTimer)
       poseActiveRef.current = false
     }
-  }, [onDelivery, open, reducedMotion, selectedMascotId])
+  }, [drawnAsEgg, onDelivery, open, reducedMotion, selectedMascotId])
 
   useLayoutEffect(() => {
     if (sentDelivery?.status !== 'arrived') return
@@ -273,14 +345,16 @@ export function CompanionOverlay({ sentDelivery, onSentDeliveryHandoffComplete }
     if (!dragRef.current) return
     dragRef.current = null
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
-    saveCompanionPosition(positionRef.current)
+    // 利用者が置いた場所は、待たずに保存する
+    saveCompanionPosition(positionRef.current, true)
   }
 
   const cancelDrag = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (!dragRef.current) return
     dragRef.current = null
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
-    saveCompanionPosition(positionRef.current)
+    // 利用者が置いた場所は、待たずに保存する
+    saveCompanionPosition(positionRef.current, true)
   }
 
   if (onDelivery) return null
@@ -304,6 +378,7 @@ export function CompanionOverlay({ sentDelivery, onSentDeliveryHandoffComplete }
       data-mascot={selectedMascotId}
       data-event-reason={summonEvent?.reason ?? 'idle'}
       data-on-delivery="false"
+      data-wandering={wandering ? 'true' : 'false'}
     >
       {open && (
         <section className={`glass-panel border border-white/80 bg-white/90 shadow-[0_28px_80px_rgba(82,52,60,0.28)] backdrop-blur-2xl ${
@@ -367,7 +442,7 @@ export function CompanionOverlay({ sentDelivery, onSentDeliveryHandoffComplete }
         aria-label={open ? t("{0}の詳細を閉じる", { "0": mascot.name }) : t("{0}の詳細を開く", { "0": mascot.name })}
       >
         <div className={wandering ? 'courier-walker-waddle' : ''}>
-          <MascotRenderer mascotId={selectedMascotId} bond={bond} care={care} size={narrow ? NARROW_COMPANION_SIZE - 6 : 88} pose={pose} spinSignal={spinSignal} />
+          <MascotRenderer mascotId={selectedMascotId} bond={bond} care={care} size={narrow ? NARROW_COMPANION_SIZE - 6 : 88} pose={pose} motion={wandering ? 'walk' : undefined} spinSignal={spinSignal} />
         </div>
         <span className={`absolute flex items-center justify-center rounded-full border-2 border-white bg-sumi-accent font-bold text-white ${
           narrow ? '-left-1 -top-1 h-6 min-w-6 px-1 text-[10px]' : '-left-2 -top-2 h-7 min-w-7 px-1.5 text-[10px]'

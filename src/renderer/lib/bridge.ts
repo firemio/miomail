@@ -250,6 +250,14 @@ const settingsLiveOnServer = isBridgeRuntime && !storageIsNative()
 /** サーバーにある設定を取り直し終えたか。終えるまでは預けない。 */
 let settingsFresh = !settingsLiveOnServer
 
+/**
+ * 手元の設定が、サーバーから取り直したものか。false の間は、置いた写しの古い値のまま
+ * (取り直したら、相棒の居場所などが入れ替わる)。localStorage が使える場所では、いつも true。
+ */
+export function storedSettingsAreFresh(): boolean {
+  return settingsFresh
+}
+
 if (settingsLiveOnServer) {
   // 取り直す前の値は古いかもしれない。起動時の自動保存で、サーバーの新しい値を
   // 古い値で上書きしないよう、取り直せるまで預けるのを止めておく。

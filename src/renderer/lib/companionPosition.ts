@@ -1,6 +1,6 @@
 import type { MascotId } from '../data/mascots'
 import { isNarrowViewport } from './useNarrowLayout'
-import { keepStorageKeyPerScreen, safeStorage } from './safeStorage'
+import { keepStorageKeyPerScreen, onStorageHydrated, safeStorage } from './safeStorage'
 
 export interface CompanionPosition {
   x: number
@@ -23,8 +23,12 @@ export function isCompanionPositionKey(key: string): boolean {
 const MARGIN = 28
 const SIZE = 96
 
-/** 1カラム表示(スマホ幅)での相棒の大きさ。広い画面(96px)より一回り小さい。 */
-export const NARROW_COMPANION_SIZE = 72
+/**
+ * 1カラム表示(スマホ幅)での相棒の大きさ。広い画面(96px)より少しだけ小さい。
+ * v2.1.30 までは 72px。利用者から「スマホで小さすぎないか」と言われて大きくした(2026-11-30)。
+ * たまごの間はさらに 0.77 倍で描かれるので、72px だと 50px ほどしかなかった。
+ */
+export const NARROW_COMPANION_SIZE = 88
 const NARROW_MARGIN = 6
 /** 1カラム表示で相棒が入らない上端。タイトルバー(検索と設定。高さ 56px)の分。 */
 const NARROW_TOP = 60
@@ -67,8 +71,56 @@ export function clampCompanionPosition(position: CompanionPosition): CompanionPo
   }
 }
 
+/**
+ * 居場所を保存する間隔。
+ *
+ * 待機中のうろうろで、相棒は数秒おきに歩く。歩くたびに保存すると回数が多すぎる
+ * (Muse のスペースでは、保存の1回ごとに中継を通ってサーバーへ行く)。だから、いまの居場所は
+ * 手元にすぐ覚えて、保存は間を空ける。画面が隠れるとき・閉じるときは、待たずに保存する。
+ */
+const SAVE_INTERVAL_MS = 30_000
+/** いまの居場所(まだ保存していない分を含む)。キーごと。 */
+const latest = new Map<string, CompanionPosition>()
+const lastStoredAt = new Map<string, number>()
+const storeTimers = new Map<string, number>()
+
+function storeNow(key: string) {
+  const timer = storeTimers.get(key)
+  if (timer !== undefined) window.clearTimeout(timer)
+  storeTimers.delete(key)
+  const position = latest.get(key)
+  if (!position) return
+  lastStoredAt.set(key, Date.now())
+  safeStorage.setItem(key, JSON.stringify(position))
+}
+
+function storeAllNow() {
+  for (const key of Array.from(storeTimers.keys())) storeNow(key)
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') storeAllNow()
+  })
+  window.addEventListener('pagehide', storeAllNow)
+}
+
+// サーバーから取り直した居場所で入れ替わったら(起動のとき・つながり直したとき)、
+// 手元に覚えていた分は捨てる。取り直した値から始める
+onStorageHydrated((changed) => {
+  for (const key of changed) {
+    if (!isCompanionPositionKey(key)) continue
+    const timer = storeTimers.get(key)
+    if (timer !== undefined) window.clearTimeout(timer)
+    storeTimers.delete(key)
+    latest.delete(key)
+  }
+})
+
 export function loadCompanionPosition(): CompanionPosition {
   if (typeof window === 'undefined') return { x: 1080, y: 640 }
+  const held = latest.get(storageKey())
+  if (held) return clampCompanionPosition(held)
   try {
     const stored = JSON.parse(safeStorage.getItem(storageKey()) || 'null')
     if (Number.isFinite(stored?.x) && Number.isFinite(stored?.y)) return clampCompanionPosition(stored)
@@ -76,9 +128,20 @@ export function loadCompanionPosition(): CompanionPosition {
   return clampCompanionPosition({ x: window.innerWidth * 0.72, y: window.innerHeight * 0.7 })
 }
 
-export function saveCompanionPosition(position: CompanionPosition) {
+/**
+ * 居場所を覚える。`loadCompanionPosition()` にはすぐ反映される。保存(次に開いたときの始まりの場所)は
+ * `SAVE_INTERVAL_MS` に1回まで。`now` を付けると、待たずに保存する(利用者がつかんで置いたとき)。
+ */
+export function saveCompanionPosition(position: CompanionPosition, now = false) {
   if (typeof window === 'undefined') return
-  safeStorage.setItem(storageKey(), JSON.stringify(clampCompanionPosition(position)))
+  const key = storageKey()
+  latest.set(key, clampCompanionPosition(position))
+  const wait = now ? 0 : (lastStoredAt.get(key) ?? 0) + SAVE_INTERVAL_MS - Date.now()
+  if (wait <= 0) {
+    storeNow(key)
+    return
+  }
+  if (!storeTimers.has(key)) storeTimers.set(key, window.setTimeout(() => storeNow(key), wait))
 }
 
 export function randomCompanionPosition(seed = Date.now()): CompanionPosition {
@@ -159,6 +222,38 @@ export function findFreeCompanionPosition(
     }
   }
   return best
+}
+
+/**
+ * 待機中のうろうろで、次に歩いていく先。いまの居場所から一歩ぶんの所を選ぶ。
+ *
+ * 横へ行ったり来たりするのが多くなるよう、縦の動きは半分にする。小さな押す所を隠す場所と、
+ * 端に押し戻される場所、ほとんど動かない場所は選ばない。近くに空きが無ければ null
+ * (呼ぶ側が、画面全体から探す)。
+ */
+export function nearbyCompanionPosition(
+  from: CompanionPosition,
+  self: Element | null,
+): CompanionPosition | null {
+  const narrowView = isNarrowViewport()
+  const minStep = narrowView ? 44 : 80
+  const maxStep = narrowView ? 130 : 260
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const angle = Math.random() * Math.PI * 2
+    const step = minStep + Math.random() * (maxStep - minStep)
+    const raw = {
+      x: from.x + Math.cos(angle) * step,
+      y: from.y + Math.sin(angle) * step * 0.5,
+    }
+    const candidate = clampCompanionPosition(raw)
+    // 端で押し戻される行き先は選ばない。選ぶと、端に張りついたまま、端に沿って行ったり来たりする
+    // (試験台のスマホ幅で、左端から離れなくなった)。端にいるときは、内側へ向かう
+    if (Math.abs(candidate.x - raw.x) > 1 || Math.abs(candidate.y - raw.y) > 1) continue
+    if (Math.hypot(candidate.x - from.x, candidate.y - from.y) < minStep * 0.6) continue
+    if (blocksSmallControl(candidate, self)) continue
+    return candidate
+  }
+  return null
 }
 
 export function getCompanionTravelRule(mascotId: MascotId) {
