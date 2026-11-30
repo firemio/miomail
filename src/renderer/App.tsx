@@ -23,6 +23,7 @@ import { useUIStore } from './stores/uiStore'
 
 import { bridgeListen, isBridgeRuntime, onBridgeConnection, refreshStoredSettings } from './lib/bridge'
 import { isTauriRuntime } from './lib/ipc'
+import { markRecoveryStep, useRecoveryProgress } from './lib/recoveryProgress'
 import { useIsNarrowLayout } from './lib/useNarrowLayout'
 import { ConnectionBanner } from './components/layout/ConnectionBanner'
 
@@ -76,6 +77,7 @@ export default function App() {
   // 静かに待つ長さ(QUIET_WAIT_MS)を過ぎても戻らなかったか
   const [waitedLong, setWaitedLong] = useState(false)
   const waitingQuietly = isBridgeRuntime && connectionLostAt !== null && !waitedLong
+  const recovering = useRecoveryProgress((state) => state.active)
   const [connecting, setConnecting] = useState(false)
   const connectingRef = useRef(false)
   const [sentDelivery, setSentDelivery] = useState<SentDeliveryHandoff | null>(null)
@@ -106,12 +108,33 @@ export default function App() {
     try {
       // 置いた写しの画面は古い設定で始まる。繋がるたびに設定も取り直す
       // (待たない。アカウントの読み込みとは独立で、失敗しても false が返るだけ)
-      void refreshStoredSettings()
+      const settingsReady = refreshStoredSettings()
       await loadAccounts()
+      // 設定の段階は、サーバーが応えたあとで数える。もう取り直してあるとき(開いたまま止まったとき)は、
+      // 繋がっていなくても true が返る。応える前に数えると、試し直すたびに棒が一瞬だけ進んで戻る。
+      // 取り直せていなかったら、応えたいま、もう一度取りに行く
+      void settingsReady
+        .then((fresh) => fresh || refreshStoredSettings())
+        .then((fresh) => {
+          if (fresh) markRecoveryStep('settings')
+        })
       // 繋がらないまま起動したときは、MOD の一覧も読めていない(読めないと相棒がたまごのままになる)。
       // 繋がったら、次の試し直しを待たずに読み直す
       if (useCharacterStore.getState().packages.length === 0) {
-        void refreshMods()
+        void refreshMods().finally(() => {
+          // ほかの読み込みが走っていて何もせずに返ったときは、それが終わるのを待つ
+          if (!useCharacterStore.getState().loading) {
+            markRecoveryStep('mods')
+            return
+          }
+          const stop = useCharacterStore.subscribe((state) => {
+            if (state.loading) return
+            stop()
+            markRecoveryStep('mods')
+          })
+        })
+      } else {
+        markRecoveryStep('mods')
       }
       if (useMailStore.getState().accounts.length === 0) {
         openAccountSetup()
@@ -246,12 +269,11 @@ export default function App() {
 
         <TitleBar />
 
-        {connectionError && (
+        {/* 繋がったあとも、残りの段階(設定・相棒・フォルダー)が済むまでは進み具合を出しておく */}
+        {(connectionError || recovering) && (
           <ConnectionBanner
-            error={connectionError}
-            since={connectionLostAt ?? Date.now()}
-            quiet={waitingQuietly}
-            quietMs={QUIET_WAIT_MS}
+            error={connectionError ?? ''}
+            quiet={waitingQuietly || !connectionError}
             retrying={connecting}
             onRetry={() => void connect()}
           />

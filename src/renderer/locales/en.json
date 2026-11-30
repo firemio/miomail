@@ -378,5 +378,11 @@
   "もう一度試す": "Try again",
   "MioMail を起動しています": "Starting MioMail",
   "MioMail につなぎ直しています": "Reconnecting to MioMail",
-  "そのままお待ちください。アカウントもメールも消えていません。": "Please wait a moment. Your accounts and mail are still there."
+  "そのままお待ちください。アカウントもメールも消えていません。": "Please wait a moment. Your accounts and mail are still there.",
+  "サーバーが動き出すのを待っています": "Waiting for the server to start",
+  "サーバーの返事を待っています": "Waiting for the server to respond",
+  "設定を読み直しています": "Reloading settings",
+  "相棒を読み込んでいます": "Loading your companion",
+  "フォルダーを読み込んでいます": "Loading folders",
+  "準備ができました": "Ready"
 }

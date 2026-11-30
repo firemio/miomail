@@ -378,5 +378,11 @@
   "もう一度試す": "Reintentar",
   "MioMail を起動しています": "Iniciando MioMail",
   "MioMail につなぎ直しています": "Reconectando con MioMail",
-  "そのままお待ちください。アカウントもメールも消えていません。": "Espera un momento. Tus cuentas y correos siguen ahí."
+  "そのままお待ちください。アカウントもメールも消えていません。": "Espera un momento. Tus cuentas y correos siguen ahí.",
+  "サーバーが動き出すのを待っています": "Esperando a que el servidor arranque",
+  "サーバーの返事を待っています": "Esperando la respuesta del servidor",
+  "設定を読み直しています": "Recargando la configuración",
+  "相棒を読み込んでいます": "Cargando a tu compañero",
+  "フォルダーを読み込んでいます": "Cargando carpetas",
+  "準備ができました": "Listo"
 }

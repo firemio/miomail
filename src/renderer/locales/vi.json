@@ -378,5 +378,11 @@
   "もう一度試す": "Thử lại",
   "MioMail を起動しています": "Đang khởi động MioMail",
   "MioMail につなぎ直しています": "Đang kết nối lại với MioMail",
-  "そのままお待ちください。アカウントもメールも消えていません。": "Vui lòng chờ trong giây lát. Tài khoản và thư của bạn vẫn còn nguyên."
+  "そのままお待ちください。アカウントもメールも消えていません。": "Vui lòng chờ trong giây lát. Tài khoản và thư của bạn vẫn còn nguyên.",
+  "サーバーが動き出すのを待っています": "Đang chờ máy chủ khởi động",
+  "サーバーの返事を待っています": "Đang chờ máy chủ phản hồi",
+  "設定を読み直しています": "Đang tải lại cài đặt",
+  "相棒を読み込んでいます": "Đang tải bạn đồng hành",
+  "フォルダーを読み込んでいます": "Đang tải thư mục",
+  "準備ができました": "Đã sẵn sàng"
 }

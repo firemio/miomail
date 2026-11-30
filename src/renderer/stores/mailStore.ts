@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { api } from '../lib/ipc'
+import { beginRecovery, markRecoveryStep } from '../lib/recoveryProgress'
 import type { Account, Folder, Message, MessageFull } from '../types'
 
 const PAGE_SIZE = 50
@@ -114,12 +115,14 @@ export const useMailStore = create<MailState>((set, get) => ({
 
   connectionError: null,
   connectionLostAt: null,
-  setConnectionError: (message) =>
+  setConnectionError: (message) => {
+    if (message !== null) beginRecovery(message)
     set((state) =>
       message === null
         ? { connectionError: null, connectionLostAt: null }
         : { connectionError: message, connectionLostAt: state.connectionLostAt ?? Date.now() }
-    ),
+    )
+  },
 
   loadAccounts: async () => {
     let accounts: Account[]
@@ -146,9 +149,14 @@ export const useMailStore = create<MailState>((set, get) => ({
       throw error
     }
     set({ accounts, connectionError: null, connectionLostAt: null })
+    markRecoveryStep('server')
 
-    if (accounts.length > 0) {
-      await get().syncAllFolders()
+    try {
+      if (accounts.length > 0) {
+        await get().syncAllFolders()
+      }
+    } finally {
+      markRecoveryStep('folders')
     }
   },
 

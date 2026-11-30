@@ -1,29 +1,15 @@
-import { useEffect, useState } from 'react'
-import { Loader2, RefreshCw, WifiOff } from 'lucide-react'
+import { Check, Loader2, RefreshCw, WifiOff } from 'lucide-react'
 import { t } from '../../lib/i18n'
 import { isBridgeRuntime, isStandaloneFrame } from '../../lib/bridge'
+import { RECOVERY_STEPS, useRecoveryProgress, type RecoveryStep } from '../../lib/recoveryProgress'
 
 interface ConnectionBannerProps {
-  /** 読み込めなかった理由(サーバーや中継が返した文面そのまま)。 */
+  /** 読み込めなかった理由(サーバーや中継が返した文面そのまま)。繋がったあとは空。 */
   error: string
-  /** 読み込めなくなった時刻(ms)。 */
-  since: number
   /** まだ静かに待っている間か。この間は進み具合だけを出し、ボタンも理由も出さない。 */
   quiet: boolean
-  /** 静かに待つ長さ(ms)。棒はこの長さで端まで届く。 */
-  quietMs: number
   retrying: boolean
   onRetry: () => void
-}
-
-/**
- * 待った長さから、棒の長さ(%)を決める。本当の進み具合は分からないので、時間で伸ばす。
- * はじめは速く、だんだん遅く進み、静かに待つ長さの終わり(理由とボタンの表示へ切り替わる
- * とき)に端へ届く。ふつうは数秒で繋がるので、その前に帯ごと消える。
- */
-function progressPercent(elapsedMs: number, totalMs: number): number {
-  const filled = Math.sqrt(Math.min(1, Math.max(0, elapsedMs) / totalMs))
-  return Math.max(4, filled * 100)
 }
 
 /**
@@ -33,28 +19,44 @@ function progressPercent(elapsedMs: number, totalMs: number): number {
  * 仮想マシンが入れ替わって MioMail のサーバーが止まっただけで、画面には
  * 「アカウントを追加してください」とだけ出ていた。アカウントが消えたように見える。
  *
- * 止まっている間は画面が自分でつなぎ直すので、この帯は繋がれば消える。
- * はじめの間(quiet)は「起動しています」と進み具合の棒だけを出す。それでも戻らなかったら、
- * 理由と「もう一度試す」を出す。
+ * 止まっている間は画面が自分でつなぎ直す。はじめの間(quiet)は、済んだ段階の数で進む棒を
+ * 出す(lib/recoveryProgress.ts)。全部済んだら、端まで埋めてから消える。1分待っても
+ * 戻らなかったら、理由と「もう一度試す」を出す。
  */
-export function ConnectionBanner({ error, since, quiet, quietMs, retrying, onRetry }: ConnectionBannerProps) {
+export function ConnectionBanner({ error, quiet, retrying, onRetry }: ConnectionBannerProps) {
   return quiet
-    ? <WaitingBanner error={error} since={since} quietMs={quietMs} />
+    ? <WaitingBanner />
     : <FailedBanner error={error} retrying={retrying} onRetry={onRetry} />
 }
 
-function WaitingBanner({ error, since, quietMs }: Pick<ConnectionBannerProps, 'error' | 'since' | 'quietMs'>) {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 250)
-    return () => window.clearInterval(timer)
-  }, [])
-  const percent = progressPercent(now - since, quietMs)
+/** いま待っている段階の説明。`starting` は、中継が起動を頼んだとき。 */
+function stepLabel(step: RecoveryStep | null, starting: boolean): string {
+  switch (step) {
+    case 'asked':
+    case 'server':
+      return starting ? t("サーバーが動き出すのを待っています") : t("サーバーの返事を待っています")
+    case 'settings':
+      return t("設定を読み直しています")
+    case 'mods':
+      return t("相棒を読み込んでいます")
+    case 'folders':
+      return t("フォルダーを読み込んでいます")
+    default:
+      return t("準備ができました")
+  }
+}
 
-  // Muse のスペースの中継は、MioMail に繋がらないと起動を頼み、この文面で始まる error を返す
-  // (site/src/museSetup.tsx の手順4)。それ以外(ブラウザーで直接開いている、など)は、誰も起動
-  // しないので「起動しています」とは言わない。
-  const starting = error.includes('起動し直しています')
+function WaitingBanner() {
+  const starting = useRecoveryProgress((state) => state.starting)
+  const done = useRecoveryProgress((state) => state.done)
+  const total = RECOVERY_STEPS.length
+  const doneCount = RECOVERY_STEPS.filter((step) => done.has(step)).length
+  const current = RECOVERY_STEPS.find((step) => !done.has(step)) ?? null
+  const finished = current === null
+
+  // Muse のスペースの中継は、MioMail に繋がらないと起動を頼み、「起動し直しています」で始まる
+  // error を返す(site/src/museSetup.tsx の手順4)。それ以外(ブラウザーで直接開いている、など)は、
+  // 誰も起動しないので「起動しています」とは言わない。
   const title = starting ? t("MioMail を起動しています") : t("MioMail につなぎ直しています")
 
   return (
@@ -62,29 +64,44 @@ function WaitingBanner({ error, since, quietMs }: Pick<ConnectionBannerProps, 'e
       role="status"
       data-testid="connection-banner"
       data-phase="waiting"
+      data-step={current ?? 'done'}
+      data-steps-done={doneCount}
       className="mx-3 mb-2 shrink-0 rounded-[20px] border border-sumi-border/70 bg-white/90 px-4 py-3 shadow-[0_12px_30px_rgba(82,52,60,0.12)] max-[899px]:mx-1.5"
     >
       <div className="flex items-start gap-3">
-        <Loader2 size={18} className="mt-0.5 shrink-0 animate-spin text-sumi-accent" />
+        {finished
+          ? <Check size={18} className="mt-0.5 shrink-0 text-sumi-accent" />
+          : <Loader2 size={18} className="mt-0.5 shrink-0 animate-spin text-sumi-accent" />}
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-sumi-text">{title}</p>
           <p className="mt-1 text-xs leading-5 text-sumi-text-muted">
-            {t("そのままお待ちください。アカウントもメールも消えていません。")}
+            <span className="mr-1.5 font-semibold tabular-nums text-sumi-text">{doneCount} / {total}</span>
+            {stepLabel(current, starting)}
           </p>
+          {!finished && (
+            <p className="text-xs leading-5 text-sumi-text-muted">
+              {t("そのままお待ちください。アカウントもメールも消えていません。")}
+            </p>
+          )}
         </div>
       </div>
+      {/* 段階ごとに1ます。済んだ分だけ埋まる */}
       <div
         role="progressbar"
         aria-label={title}
         aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(percent)}
-        className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-sumi-border/50"
+        aria-valuemax={total}
+        aria-valuenow={doneCount}
+        className="mt-2.5 flex w-full gap-1"
       >
-        <div
-          className="h-full rounded-full bg-sumi-accent transition-[width] duration-300 ease-linear"
-          style={{ width: `${percent}%` }}
-        />
+        {RECOVERY_STEPS.map((step) => (
+          <div
+            key={step}
+            className={`h-1.5 flex-1 rounded-full transition-colors duration-300 ${
+              done.has(step) ? 'bg-sumi-accent' : 'bg-sumi-border/50'
+            }`}
+          />
+        ))}
       </div>
     </div>
   )
