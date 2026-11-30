@@ -60,6 +60,19 @@ const failures = new Map() // 部品の名前 → あと何回失敗させるか
 // 枠の中を外から読むための、試験専用の口。MioMail 自身の nonce を付けて差し込む
 // (HTML のほかの部分は変えない)。本番のスペースには無い。
 const PROBE = `
+// つなぎ直しの案内の移り変わり: [ms, phase, いま待っている段階, 済んだ段階の数, 字] を、変わるたびに控える
+// (案内は数秒で消えるので、あとから probe で読めるようにしておく。消えたら [ms, 'gone'])
+var bannerTrail = []
+var bannerLast = ''
+new MutationObserver(function () {
+  var b = document.querySelector('[data-testid="connection-banner"]')
+  if (!b && bannerTrail.length === 0) return
+  var now = b ? [b.dataset.phase || '', b.dataset.step || '', b.dataset.stepsDone || '', b.innerText.replace(/\\s+/g, ' ').slice(0, 90)] : ['gone']
+  var key = now.join('|')
+  if (key === bannerLast) return
+  bannerLast = key
+  bannerTrail.push([Math.round(performance.now())].concat(now))
+}).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-phase', 'data-step', 'data-steps-done'] })
 addEventListener('message', function (event) {
   var d = event.data
   if (!d || d.probe !== 1) return
@@ -95,6 +108,7 @@ addEventListener('message', function (event) {
     bannerPhase: banner ? (banner.dataset.phase || null) : null,
     bannerProgress: banner && banner.querySelector('[role="progressbar"]') ? Number(banner.querySelector('[role="progressbar"]').getAttribute('aria-valuenow')) : null,
     bannerButtons: banner ? banner.querySelectorAll('button').length : null,
+    bannerTrail: d.trail ? bannerTrail : bannerTrail.length,
     companion: companion ? [companion.style.left, companion.style.top, companion.dataset.mascot] : null,
     // 相棒のまわりに出ている字(なかよし度の数字など)
     companionText: companion ? companion.innerText.replace(/\\s+/g, ' ').trim().slice(0, 80) : null,
